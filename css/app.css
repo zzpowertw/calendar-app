@@ -224,6 +224,9 @@ body.app-mode { position: fixed; inset: 0; overflow: hidden; }
 .theme-dots { display: flex; gap: 4px; }
 .theme-dots i { width: 18px; height: 18px; border-radius: 9px; display: block; box-shadow: inset 0 0 0 1px rgba(0,0,0,.06); }
 
+/* 預設日曆標記 */
+.def-tag { display: inline-block; font-size: 11px; font-weight: 700; color: var(--coral-text); background: var(--soft); border-radius: 6px; padding: 1px 6px; margin-left: 4px; vertical-align: 1px; }
+
 /* 進階設定（摺起來） */
 .advanced > summary { cursor: pointer; font-size: 15px; font-weight: 700; list-style: none; display: flex; align-items: center; justify-content: space-between; }
 .advanced > summary::-webkit-details-marker { display: none; }

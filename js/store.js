@@ -196,9 +196,14 @@ export async function refreshCalendars() {
 
 export const calById = (id) => store.calendars.find((c) => c.id === id);
 export const visibleCalendars = () => store.calendars.filter((c) => c.visible);
+// 新增行程／貼圖／備忘錄時預設放的日曆（設定頁可選，存在這台裝置）
+const DEF_CAL_KEY = 'leafcal.defaultCal';
+export const getDefaultCalId = () => LS.get(DEF_CAL_KEY) || '';
+export function setDefaultCalId(id) { if (id) LS.set(DEF_CAL_KEY, id); else LS.del(DEF_CAL_KEY); emit(); }
 export function defaultCalendar() {
   const w = store.calendars.filter((c) => c.writable);
-  return w.find((c) => c.primary && c.visible) || w.find((c) => c.visible) || w[0] || null;
+  const pick = getDefaultCalId() && w.find((c) => c.id === getDefaultCalId());
+  return pick || w.find((c) => c.primary && c.visible) || w.find((c) => c.visible) || w[0] || null;
 }
 
 export async function setCalendarVisible(id, visible) {
