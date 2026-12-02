@@ -45,6 +45,13 @@
 2. GitHub repo → **Settings → Pages** → Source 選 **Deploy from a branch**，Branch 選 `main`、資料夾 `/ (root)`，按 Save。
 3. 約 1 分鐘後網址會是 `https://zzpowertw.github.io/calendar-app/`。
 
+## PR 預覽網址
+
+`.github/workflows/pages.yml` 會把網站部署到 `gh-pages` 分支：main 的最新版在根目錄，每個 PR 另外放在
+`https://zzpowertw.github.io/calendar-app/preview/pr-<編號>/`，合併前可以先用手機測。PR 關閉後預覽會自動刪除。
+一次性設定：**Settings → Pages → Source：Deploy from a branch → Branch：`gh-pages` / `(root)`**。
+預覽版跟正式版同網域，Google 登入不用多登記任何網址（Safari 開啟時會沿用同一個登入）。
+
 ## Google Cloud Console 要登記的網址
 
 在「OAuth 用戶端 ID（網頁應用程式）」裡：

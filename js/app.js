@@ -40,6 +40,9 @@ const ui = {
   busy: false,
 };
 
+// PR 預覽版（網址在 /preview/pr-N/ 底下）：顯示提示、不註冊 Service Worker
+const PREVIEW = (/\/preview\/pr-(\d+)\//.exec(location.pathname) || [])[1] || null;
+
 const displayName = () => LS.get(NAME_KEY) || '葉董';
 
 // ---------- 小圖示 ----------
@@ -253,6 +256,8 @@ function renderBanner() {
     el.innerHTML = `<div class="banner" role="status"><span>Google 連線過期了，畫面先顯示上次的資料。</span><button class="btn small primary" data-action="reconnect">重新連線</button></div>`;
   } else if (store.netError && !navigator.onLine) {
     el.innerHTML = `<div class="banner" role="status"><span>目前離線，連上網路後會自動同步。</span></div>`;
+  } else if (PREVIEW) {
+    el.innerHTML = `<div class="banner preview" role="status"><span>這是 PR #${esc(PREVIEW)} 的預覽版，資料一樣是真的 Google 日曆喔。</span><a class="btn small ghost" href="../../">回正式版</a></div>`;
   } else {
     el.innerHTML = '';
   }
@@ -1695,7 +1700,7 @@ function boot() {
     renderLogin();
   }
 
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  if (!PREVIEW && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     // 有新版時自動換成新版：新的 Service Worker 接手後重新整理一次
     // 第一次安裝（原本沒有 Service Worker）時不用重新整理；之後換版才重新整理
     let hadController = !!navigator.serviceWorker.controller;

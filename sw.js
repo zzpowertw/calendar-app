@@ -60,6 +60,8 @@ self.addEventListener('fetch', (event) => {
 
   // 只處理自己網站的檔案；Google 日曆 API、登入一律直接走網路
   if (url.origin !== self.location.origin) return;
+  // PR 預覽版（/preview/pr-N/）不經過正式版的快取
+  if (url.pathname.includes('/preview/')) return;
 
   // 自己網站的檔案：網路優先（有網路就拿最新版），離線時才用快取
   event.respondWith(
