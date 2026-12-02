@@ -1,6 +1,6 @@
 // 小葉子日曆 Service Worker：讓 App 可以離線開啟、啟動更快
 // 每次更新程式碼時，把 VERSION 加一，手機上的舊快取就會被換掉。
-const VERSION = 'v1.3.1';
+const VERSION = 'v1.4.2';
 const SHELL_CACHE = 'leafcal-shell-' + VERSION;
 const FONT_CACHE = 'leafcal-fonts';
 
@@ -60,6 +60,8 @@ self.addEventListener('fetch', (event) => {
 
   // 只處理自己網站的檔案；Google 日曆 API、登入一律直接走網路
   if (url.origin !== self.location.origin) return;
+  // PR 預覽版（/preview/pr-N/）不經過正式版的快取
+  if (url.pathname.includes('/preview/')) return;
 
   // 自己網站的檔案：網路優先（有網路就拿最新版），離線時才用快取
   event.respondWith(

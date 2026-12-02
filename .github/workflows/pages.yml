@@ -1,0 +1,79 @@
+# 把網站放到 gh-pages 分支：
+#   main 的最新版 → 網站根目錄 https://zzpowertw.github.io/calendar-app/
+#   每個 PR       → 預覽網址   https://zzpowertw.github.io/calendar-app/preview/pr-<編號>/
+# PR 合併或關閉後，預覽資料夾會自動刪掉。
+# 需要一次性設定：Settings → Pages → Source 選「Deploy from a branch」，Branch 選 gh-pages、/ (root)。
+name: 部署網站與 PR 預覽
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: gh-pages-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # 從 fork 來的 PR 沒有寫入權限，跳過
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: 取出 main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main-src
+
+      - name: 取出 PR 的版本
+        if: github.event_name == 'pull_request' && github.event.action != 'closed'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: pr-src
+
+      - name: 取出 gh-pages（沒有就建一個空的）
+        run: |
+          git clone --depth 1 --branch gh-pages "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" site \
+            || { mkdir site && cd site && git init -q -b gh-pages && git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"; }
+
+      - name: 更新網站內容
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          ACTION: ${{ github.event.action }}
+        run: |
+          set -e
+          # 網站根目錄永遠是 main 的最新版（保留 preview 資料夾）
+          rsync -a --delete --exclude .git --exclude .github --exclude preview --exclude .nojekyll main-src/ site/
+          if [ -n "$PR" ]; then
+            if [ "$ACTION" = "closed" ]; then
+              rm -rf "site/preview/pr-$PR"
+            else
+              mkdir -p "site/preview/pr-$PR"
+              rsync -a --delete --exclude .git --exclude .github pr-src/ "site/preview/pr-$PR/"
+            fi
+          fi
+          touch site/.nojekyll
+          cd site
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then echo "沒有變動"; exit 0; fi
+          git commit -q -m "部署：${GITHUB_EVENT_NAME} ${PR:+PR #$PR }${GITHUB_SHA::7}"
+          git push -q origin gh-pages
+
+      - name: 在 PR 留下預覽網址
+        if: github.event_name == 'pull_request' && github.event.action == 'opened'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          url="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}/preview/pr-$PR/"
+          gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="📱 預覽網址（合併前可以先用手機測試，約 1 分鐘後生效）：$url"
