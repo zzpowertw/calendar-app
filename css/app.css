@@ -157,13 +157,15 @@ body.app-mode { position: fixed; inset: 0; overflow: hidden; }
 .mv-cell.is-other .mv-num { opacity: .4; }
 .mv-cell.is-today .mv-num { background: var(--coral); color: #fff !important; font-weight: 700; }
 .mv-more { position: absolute; right: 3px; bottom: 1px; font-size: 9.5px; line-height: 1; color: var(--muted); font-weight: 700; }
-.mv-sticker { position: absolute; left: 1px; top: 3px; font-size: 12px; line-height: 1; letter-spacing: -2px; }
+.mv-sticker { position: absolute; left: 1px; top: 3px; font-size: 13px; line-height: 1; letter-spacing: -2px; }
 .mv-week.is-dots { border-top: 0; }
+.month:has(.is-dots) { padding-bottom: 4px; }
+.pager .fold-btn { width: 34px; color: var(--muted); background: transparent !important; }
 .mv-week.is-dots .mv-cell { padding-top: 3px; }
-.mv-dots { position: absolute; left: 0; right: 0; bottom: 4px; display: flex; justify-content: center; gap: 3px; pointer-events: none; }
+.mv-dots { position: absolute; left: 0; right: 0; top: 31px; display: flex; justify-content: center; gap: 3px; pointer-events: none; }
 .mv-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--dot); opacity: .75; }
 :root[data-theme="dark"] .mv-dots i { background: var(--dot-dark); opacity: 1; }
-.mv-week.is-dots .mv-sticker { top: 1px; font-size: 10px; }
+.mv-week.is-dots .mv-sticker { top: 2px; font-size: 12px; }
 .mv-bar { position: absolute; height: 17px; font-size: 10.5px; line-height: 17px; padding: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; border-radius: 8px; }
 .mv-bar.open-l { border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .mv-bar.open-r { border-top-right-radius: 0; border-bottom-right-radius: 0; }
@@ -182,6 +184,10 @@ body.app-mode { position: fixed; inset: 0; overflow: hidden; }
 .day-list { overflow-x: hidden; touch-action: pan-y; flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 6px; padding: 2px 4px calc(var(--tabbar-space) + 10px); }
 .day-list > * { flex: none; }
 .dl-actions { display: flex; gap: 4px; }
+/* 貼圖圖片：大小跟著各處原本的字級走 */
+.stk { width: 1em; height: 1em; display: inline-block; vertical-align: -0.12em; user-select: none; -webkit-user-drag: none; }
+.mv-sticker, .tg-sticker { display: inline-flex; gap: 1px; letter-spacing: 0; }
+.sticker-chip, .sticker-grid button { display: inline-flex; align-items: center; justify-content: center; }
 .sticker-row { display: flex; flex-wrap: wrap; gap: 6px; }
 .sticker-chip { height: 40px; min-width: 44px; padding: 0 8px; border-radius: 14px; background: var(--card); box-shadow: 0 2px 0 var(--shadow); font-size: 22px; }
 .sticker-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(48px, 1fr)); gap: 8px; }
