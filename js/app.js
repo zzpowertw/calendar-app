@@ -6,7 +6,7 @@ import {
   eventsBetween, eventsOnDay, calById, visibleCalendars, defaultCalendar, setCalendarVisible,
   createEvent, updateEvent, deleteEvent, markChangesSeen, updateSeries, deleteSeries,
   searchLocal, searchRemote, holidaysOn, holidaysEnabled, setHolidaysEnabled, loadHolidays,
-  addComment, deleteComment, setPinned, loadMemos, createMemo, updateMemo, deleteMemo, memoByKey,
+  getDefaultCalId, setDefaultCalId, addComment, deleteComment, setPinned, loadMemos, createMemo, updateMemo, deleteMemo, memoByKey,
 } from './store.js';
 import {
   WD, pad, startOfDay, addDays, addMinutes, startOfMonth, addMonths, startOfWeek, daysInMonth,
@@ -15,7 +15,7 @@ import {
 } from './dates.js';
 import { COLORS, COLOR_ORDER, colorLabel, setColorLabels, styleOf } from './categories.js';
 
-const APP_VERSION = '1.3.1';
+const APP_VERSION = '1.4.2';
 const CFG = window.APP_CONFIG || {};
 const SYNC_MS = Math.max(10000, Number(CFG.SYNC_INTERVAL_MS) || 30000);
 const MODE_KEY = 'leafcal.mode';
@@ -39,6 +39,26 @@ const ui = {
   loginError: '',
   busy: false,
 };
+
+// PR 預覽版（網址在 /preview/pr-N/ 底下）：顯示提示、不註冊 Service Worker
+const PREVIEW = (/\/preview\/pr-(\d+)\//.exec(location.pathname) || [])[1] || null;
+
+// ---------- 主題顏色（存在這台裝置） ----------
+const THEME_KEY = 'leafcal.theme';
+const THEMES = [
+  { id: 'warm', name: '奶油珊瑚', dots: ['#FFF7EE', '#F6E6D6', '#C2533F'], bar: '#FFF7EE' },
+  { id: 'purple', name: '莫蘭迪紫', dots: ['#F5F2F6', '#DED3E3', '#82708F'], bar: '#F5F2F6' },
+  { id: 'blue', name: '莫蘭迪灰藍', dots: ['#F2F4F6', '#D2DCE4', '#647D8F'], bar: '#F2F4F6' },
+  { id: 'dark', name: '深色', dots: ['#1C1B20', '#34333B', '#B4624F'], bar: '#1C1B20' },
+];
+function applyTheme(id) {
+  const t = THEMES.find((x) => x.id === id) || THEMES[0];
+  if (t.id === 'warm') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t.id;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', t.bar);
+  return t.id;
+}
+let currentTheme = applyTheme(LS.get(THEME_KEY));
 
 const displayName = () => LS.get(NAME_KEY) || '葉董';
 
@@ -253,6 +273,8 @@ function renderBanner() {
     el.innerHTML = `<div class="banner" role="status"><span>Google 連線過期了，畫面先顯示上次的資料。</span><button class="btn small primary" data-action="reconnect">重新連線</button></div>`;
   } else if (store.netError && !navigator.onLine) {
     el.innerHTML = `<div class="banner" role="status"><span>目前離線，連上網路後會自動同步。</span></div>`;
+  } else if (PREVIEW) {
+    el.innerHTML = `<div class="banner preview" role="status"><span>這是 PR #${esc(PREVIEW)} 的預覽版，資料一樣是真的 Google 日曆喔。</span><a class="btn small ghost" href="../../">回正式版</a></div>`;
   } else {
     el.innerHTML = '';
   }
@@ -690,7 +712,7 @@ function openMemoEditor(m) {
       <select name="cal">${writable.map((c) => `<option value="${esc(c.id)}" ${def && c.id === def.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>` : ''}
     ${m ? commentsHTML(m, canEdit) : ''}
     <p class="form-error" role="alert" id="memo-error"></p>
-    ${canEdit ? `<div class="sheet-actions">
+    ${canEdit ? `<div class="sheet-actions sticky-foot">
       ${m ? `<button type="button" class="btn danger" data-action="memo-delete" data-key="${esc(m.key)}">${I.trashI}刪除</button>
         <button type="button" class="btn ghost" data-action="memo-pin" data-key="${esc(m.key)}">${m.pinned ? '取消釘選' : '📌 釘選'}</button>` : '<button type="button" class="btn ghost" data-action="close-sheet">取消</button>'}
       <button type="submit" class="btn primary">儲存</button>
@@ -814,7 +836,7 @@ function settingsHTML() {
   const cals = store.calendars.map((c) => `
     <label class="list-item" style="cursor:pointer">
       <span class="dot" style="background:${esc(c.color)}"></span>
-      <span style="flex:1">${esc(c.name)}${c.primary ? ' <span class="muted">（主要）</span>' : ''}${c.writable ? '' : ' <span class="muted">（唯讀）</span>'}</span>
+      <span style="flex:1">${esc(c.name)}${c.primary ? ' <span class="muted">（Google 主要）</span>' : ''}${defaultCalendar() && defaultCalendar().id === c.id ? ' <span class="def-tag">預設</span>' : ''}${c.writable ? '' : ' <span class="muted">（唯讀）</span>'}</span>
       <input type="checkbox" class="switch" data-action="toggle-cal" data-cal="${esc(c.id)}" ${c.visible ? 'checked' : ''} aria-label="顯示 ${esc(c.name)}">
     </label>`).join('');
   return `<div class="page">
@@ -832,6 +854,13 @@ function settingsHTML() {
     </section>
     <section class="card section"><h2>要顯示的日曆</h2>
       <div class="list">${cals || '<p class="muted">同步後會列出您的 Google 日曆</p>'}</div>
+      ${store.calendars.filter((c) => c.writable).length > 1 ? `<label class="field" style="margin-top:8px">新增行程、貼圖、備忘錄時預設放在
+        <select data-action="set-default-cal">${store.calendars.filter((c) => c.writable).map((c) => `<option value="${esc(c.id)}" ${defaultCalendar() && defaultCalendar().id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+      </label>` : ''}
+    </section>
+    <section class="card section"><h2>主題顏色</h2>
+      <div class="theme-pick" role="group" aria-label="主題顏色">${THEMES.map((t) => `<button data-action="set-theme" data-theme="${t.id}" aria-pressed="${currentTheme === t.id}">
+        <span class="theme-dots" aria-hidden="true">${t.dots.map((c) => `<i style="background:${c}"></i>`).join('')}</span>${esc(t.name)}</button>`).join('')}</div>
     </section>
     <section class="card section"><h2>顯示設定</h2>
       <label class="switch-row">一週從星期一開始<input type="checkbox" class="switch" data-action="week-start" ${getWeekStart() === 1 ? 'checked' : ''}></label>
@@ -852,7 +881,8 @@ function settingsHTML() {
       </label>
       <div class="sheet-actions"><button class="btn ghost" data-action="save-name">儲存名稱</button></div>
     </section>
-    <section class="card section"><h2>Google 連線設定</h2>
+    <details class="card section advanced" ${ui.advOpen ? 'open' : ''}><summary>進階：Google 連線設定</summary>
+      <p class="muted" style="font-size:13px">一般不需要動這裡，只有換新的 Google 用戶端 ID 時才會用到。</p>
       <label class="field">Google 用戶端 ID
         <input id="cid-setting" autocomplete="off" spellcheck="false" placeholder="xxxx.apps.googleusercontent.com" value="${esc(auth.getClientId())}">
       </label>
@@ -862,7 +892,7 @@ function settingsHTML() {
         <span class="muted">重新導向 URI</span><code>${esc(auth.redirectUri())}</code>
       </div>
       <div class="sheet-actions"><button class="btn ghost" data-action="save-cid">儲存用戶端 ID</button></div>
-    </section>
+    </details>
     <p class="muted" style="text-align:center;font-size:12px">小葉子日曆 v${APP_VERSION}</p>
   </div>`;
 }
@@ -874,7 +904,7 @@ let sheetCleanup = null;
 function openSheet(html, label) {
   closeSheet();
   $sheetRoot.innerHTML = `<div class="sheet-backdrop" data-action="backdrop">
-    <div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(label)}"><div class="sheet-handle" aria-hidden="true"></div>${html}</div></div>`;
+    <div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(label)}"><div class="sheet-scroll"><div class="sheet-handle" aria-hidden="true"></div>${html}</div></div></div>`;
   const prevFocus = document.activeElement;
   const sheet = $sheetRoot.querySelector('.sheet');
   const onKey = (e) => { if (e.key === 'Escape') closeSheet(); };
@@ -1124,7 +1154,7 @@ function openEditor(ev, preset = {}) {
       <label class="field">備註<textarea name="description" rows="3" maxlength="4000">${esc(desc0)}</textarea></label>
       <p class="muted" style="font-size:12px;margin:0">提醒會由手機上的 Google 日曆 App 跳通知。</p>
       <p class="form-error" role="alert" id="editor-error"></p>
-      <div class="sheet-actions">
+      <div class="sheet-actions sticky-foot">
         <button type="button" class="btn ghost" data-action="close-sheet">取消</button>
         <button type="submit" class="btn primary">儲存</button>
       </div>
@@ -1513,6 +1543,10 @@ document.addEventListener('click', async (e) => {
       else toast(store.netError ? '同步失敗：' + store.netError : '已同步到最新');
       return;
     case 'search': return openSearch();
+    case 'set-theme':
+      currentTheme = applyTheme(t.dataset.theme);
+      LS.set(THEME_KEY, currentTheme);
+      return update();
     case 'pin-event': {
       const ev = store.events.get(t.dataset.key);
       if (!ev) return;
@@ -1594,8 +1628,11 @@ document.addEventListener('change', (e) => {
   if (t.dataset.action === 'week-start') { setWeekStart(t.checked ? 1 : 0); toast(t.checked ? '一週從星期一開始' : '一週從星期日開始'); }
   if (t.dataset.action === 'toggle-holidays') setHolidaysEnabled(t.checked);
   if (t.dataset.action === 'memo-check') toggleMemoItem(t);
+  if (t.dataset.action === 'set-default-cal') { setDefaultCalId(t.value); toast('之後新增會預設放在「' + ((calById(t.value) || {}).name || '') + '」'); }
 });
 
+// 記住「進階」有沒有打開（自動同步重畫時不會被收起來）
+document.addEventListener('toggle', (e) => { if (e.target.classList && e.target.classList.contains('advanced')) ui.advOpen = e.target.open; }, true);
 document.addEventListener('submit', (e) => {
   if (e.target.id === 'memo-quick') { e.preventDefault(); quickMemo(document.getElementById('memo-quick-input')); }
 });
@@ -1695,7 +1732,7 @@ function boot() {
     renderLogin();
   }
 
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  if (!PREVIEW && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
     // 有新版時自動換成新版：新的 Service Worker 接手後重新整理一次
     // 第一次安裝（原本沒有 Service Worker）時不用重新整理；之後換版才重新整理
     let hadController = !!navigator.serviceWorker.controller;
