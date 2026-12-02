@@ -82,3 +82,7 @@ python -m http.server 8080
 - Google 的登入權杖一小時會過期：電腦瀏覽器會在畫面上方出現「重新連線」按鈕；iPhone 主畫面 App 會自動在背景換新。
 - 重複行程在這裡修改或刪除，只會影響「那一次」。
 - 搜尋、備忘錄、深色模式、多日曆分色進階功能留到第二版。
+
+## 第三方素材
+
+- 貼圖圖案：[Microsoft Fluent Emoji](https://github.com/microsoft/fluentui-emoji) 扁平版，MIT 授權（見 `assets/stickers/LICENSE-fluentui-emoji.txt`）。
