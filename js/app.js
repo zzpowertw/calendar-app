@@ -994,6 +994,16 @@ function reminderText(ev) {
   if (!ev.reminders.length) return '不提醒';
   return '提醒：' + ev.reminders.map((m) => minutesText(m, ev.allDay)).join('、');
 }
+function remindRowHTML(allDay, v, removable) {
+  return `<div class="remind-row"><select name="remind" aria-label="提醒時間">${removable ? reminderOptions(allDay, v).replace(/<option value="(none)?"[^>]*>[^<]*<\/option>/g, '') : reminderOptions(allDay, v)}</select>
+    ${removable ? '<button type="button" class="icon-btn small-x" data-action="del-remind" aria-label="移除這個提醒">✕</button>' : ''}</div>`;
+}
+// 第一個提醒選了「時間」才能再加，最多 3 個
+function syncRemindAdd(root) {
+  const rows = root.querySelectorAll('select[name=remind]');
+  const btn = root.querySelector('.add-remind');
+  if (btn) btn.hidden = rows.length >= 3 || !/^\d+$/.test(rows[0].value);
+}
 function reminderOptions(allDay, current) {
   // current：'' = 日曆預設、'none' = 不提醒、數字字串 = 分鐘
   const list = (allDay ? REMIND_ALLDAY : REMIND_TIMED).filter(([v]) => v >= 0);
@@ -1001,10 +1011,32 @@ function reminderOptions(allDay, current) {
   if (current && !opts.some(([v]) => v === current)) opts.push([current, minutesText(Number(current), allDay)]);
   return opts.map(([v, t]) => `<option value="${v}" ${v === current ? 'selected' : ''}>${esc(t)}</option>`).join('');
 }
-const REPEATS = [['', '不重複'], ['DAILY', '每天'], ['WEEKDAYS', '每個平日（一～五）'], ['WEEKLY', '每週'], ['BIWEEKLY', '每兩週'], ['MONTHLY', '每月'], ['YEARLY', '每年']];
-function buildRRule(kind, untilStr, allDay) {
+// 重複選項跟著開始日期變，例如「每週三」「每月第 1 個星期三」「每月 2 日」
+const BYDAY = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+function nthOfMonth(d) {
+  const n = Math.ceil(d.getDate() / 7);
+  const isLast = addDays(d, 7).getMonth() !== d.getMonth();
+  return { n, isLast };
+}
+function repeatOptions(d, current) {
+  if (isNaN(d)) d = startOfDay(new Date());
+  const w = WD[d.getDay()];
+  const { n, isLast } = nthOfMonth(d);
+  const opts = [['', '不重複'], ['DAILY', '每天'], ['WEEKLY', `每週${w}`], ['BIWEEKLY', `每兩週的週${w}`], ['WEEKDAYS', '每個平日（一～五）'],
+    ['MONTHLY', `每月 ${d.getDate()} 日`], ['MONTHLY_NTH', `每月第 ${n} 個星期${w}`]];
+  if (isLast) opts.push(['MONTHLY_LAST', `每月最後一個星期${w}`]);
+  opts.push(['YEARLY', `每年 ${d.getMonth() + 1} 月 ${d.getDate()} 日`]);
+  if (current === 'MONTHLY_LAST' && !isLast) current = 'MONTHLY_NTH';
+  return opts.map(([v, t]) => `<option value="${v}" ${v === current ? 'selected' : ''}>${esc(t)}</option>`).join('');
+}
+function buildRRule(kind, untilStr, allDay, startDay) {
   if (!kind) return null;
-  let r = { DAILY: 'FREQ=DAILY', WEEKDAYS: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', WEEKLY: 'FREQ=WEEKLY', BIWEEKLY: 'FREQ=WEEKLY;INTERVAL=2', MONTHLY: 'FREQ=MONTHLY', YEARLY: 'FREQ=YEARLY' }[kind];
+  const d = startDay && !isNaN(startDay) ? startDay : startOfDay(new Date());
+  const bd = BYDAY[d.getDay()];
+  let r = {
+    DAILY: 'FREQ=DAILY', WEEKDAYS: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', WEEKLY: 'FREQ=WEEKLY', BIWEEKLY: 'FREQ=WEEKLY;INTERVAL=2',
+    MONTHLY: 'FREQ=MONTHLY', MONTHLY_NTH: `FREQ=MONTHLY;BYDAY=${nthOfMonth(d).n}${bd}`, MONTHLY_LAST: `FREQ=MONTHLY;BYDAY=-1${bd}`, YEARLY: 'FREQ=YEARLY',
+  }[kind];
   if (!r) return null;
   const u = parseYmd(untilStr);
   if (!isNaN(u)) {
@@ -1046,7 +1078,8 @@ function openEditor(ev, preset = {}) {
   const baseCal = ev ? calById(ev.calId) : defCal;
   const calStyle = styleOf({ colorId: null }, baseCal);
   const desc0 = src ? htmlToText(src.description) : '';
-  const rem0 = !src || src.reminders === null || src.reminders === undefined ? '' : src.reminders.length ? String(src.reminders[0]) : 'none';
+  // 提醒可以有好幾個：初始值 [''] = 日曆預設、['none'] = 不提醒、['10','1440'] = 自訂
+  const rems0 = !src || src.reminders === null || src.reminders === undefined ? [''] : src.reminders.length ? src.reminders.map(String) : ['none'];
   const isSeries = !!(ev && ev.recurring);
   const title = preset.heading || (isCopy ? '複製行程' : isNew ? '新增行程' : '編輯行程');
   const sheet = openSheet(`
@@ -1073,10 +1106,13 @@ function openEditor(ev, preset = {}) {
         </div>
       </div>
       ${isSeries ? '' : `<div class="field-row two">
-        <label class="field">重複<select name="repeat">${REPEATS.map(([v, t]) => `<option value="${v}">${esc(t)}</option>`).join('')}</select></label>
+        <label class="field">重複<select name="repeat">${repeatOptions(start, '')}</select></label>
         <label class="field" id="until-field" hidden>重複到（可不填）<input type="date" name="until" aria-label="重複到哪一天"></label>
       </div>`}
-      <label class="field">提醒<select name="remind">${reminderOptions(allDay, rem0)}</select></label>
+      <div class="field">提醒
+        <div class="remind-list" id="remind-list">${rems0.map((v, i) => remindRowHTML(allDay, v, i > 0)).join('')}</div>
+        <button type="button" class="link-btn add-remind" data-action="add-remind" ${rems0.length >= 3 || !/^\d+$/.test(rems0[0]) ? 'hidden' : ''}>＋再加一個提醒</button>
+      </div>
       <fieldset class="cats"><legend>顏色</legend>
         <label class="cat-chip" style="color:${calStyle.fg}"><input type="radio" name="cat" value="" ${color0 === '' ? 'checked' : ''}><span style="background:${calStyle.bg}">日曆預設</span></label>
         ${COLOR_ORDER.map((id) => `<label class="cat-chip" style="color:${COLORS[id].fg}"><input type="radio" name="cat" value="${id}" ${id === color0 ? 'checked' : ''}><span style="background:${COLORS[id].bg}">${esc(colorLabel(id))}</span></label>`).join('')}
@@ -1103,11 +1139,35 @@ function openEditor(ev, preset = {}) {
     const on = el('allDay').checked;
     for (const n of ['st', 'et']) el(n).hidden = on;
     f.querySelectorAll('.field-row:not(.two)').forEach((r) => r.classList.toggle('all-day', on));
-    const cur = el('remind').value;
-    el('remind').innerHTML = reminderOptions(on, cur === '' || cur === 'none' ? cur : '');
+    const rows = sheet.querySelectorAll('select[name=remind]');
+    rows.forEach((sel, i) => { if (i > 0) sel.closest('.remind-row').remove(); });
+    const cur = rows[0].value;
+    rows[0].innerHTML = reminderOptions(on, cur === '' || cur === 'none' ? cur : '');
+    syncRemindAdd(sheet);
+  });
+  // 多個提醒：加一個、移除、第一個改成「預設／不提醒」時把其他的拿掉
+  sheet.addEventListener('click', (e) => {
+    const a = e.target.closest('[data-action=add-remind], [data-action=del-remind]');
+    if (!a) return;
+    e.stopPropagation();
+    if (a.dataset.action === 'del-remind') a.closest('.remind-row').remove();
+    else {
+      const on = el('allDay').checked;
+      const used = new Set([...sheet.querySelectorAll('select[name=remind]')].map((x) => x.value));
+      const pick = ((on ? REMIND_ALLDAY : REMIND_TIMED).map(([v]) => String(v)).filter((v) => Number(v) >= 0 && !used.has(v)).reverse()[0]) || '60';
+      sheet.querySelector('#remind-list').insertAdjacentHTML('beforeend', remindRowHTML(on, pick, true));
+    }
+    syncRemindAdd(sheet);
+  });
+  sheet.addEventListener('change', (e) => {
+    if (e.target.name !== 'remind') return;
+    const rows = sheet.querySelectorAll('select[name=remind]');
+    if (e.target === rows[0] && !/^\d+$/.test(rows[0].value)) rows.forEach((x, i) => { if (i > 0) x.closest('.remind-row').remove(); });
+    syncRemindAdd(sheet);
   });
   if (el('repeat')) {
     el('repeat').addEventListener('change', () => { sheet.querySelector('#until-field').hidden = !el('repeat').value; });
+    el('sd').addEventListener('change', () => { el('repeat').innerHTML = repeatOptions(parseYmd(el('sd').value), el('repeat').value); });
   }
   // 改開始時間時，結束時間跟著平移（保持原本長度）
   let prevStart = el('allDay').checked ? parseYmd(el('sd').value) : combine(el('sd').value, el('st').value);
@@ -1152,14 +1212,15 @@ function openEditor(ev, preset = {}) {
     if (isNew ? color : color !== color0) body.colorId = color || null; // null = 改回日曆預設色
     const desc = el('description').value;
     if (isNew ? desc.trim() : desc !== desc0) body.description = desc;
-    const rem = el('remind').value;
-    if (isNew ? rem !== '' : rem !== rem0) {
-      body.reminders = rem === '' ? { useDefault: true, overrides: null }
-        : { useDefault: false, overrides: rem === 'none' ? [] : [{ method: 'popup', minutes: Number(rem) }] };
-      if (isNew && rem === '') delete body.reminders;
-      if (body.reminders && body.reminders.overrides === null) body.reminders = { useDefault: true };
+    const remVals = [...sheet.querySelectorAll('select[name=remind]')].map((x) => x.value);
+    const mins = [...new Set(remVals.filter((v) => /^\d+$/.test(v)).map(Number))].sort((a, b) => a - b).slice(0, 5);
+    const remKey = mins.length ? mins.join(',') : remVals[0] === 'none' ? 'none' : '';
+    const remKey0 = /^\d+$/.test(rems0[0]) ? rems0.map(Number).sort((a, b) => a - b).join(',') : rems0[0];
+    if (remKey !== remKey0) {
+      body.reminders = mins.length ? { useDefault: false, overrides: mins.map((m) => ({ method: 'popup', minutes: m })) }
+        : remKey === 'none' ? { useDefault: false, overrides: [] } : { useDefault: true };
     }
-    const rrule = el('repeat') ? buildRRule(el('repeat').value, el('until') && el('until').value, isAllDay) : null;
+    const rrule = el('repeat') ? buildRRule(el('repeat').value, el('until') && el('until').value, isAllDay, startOfDay(ns)) : null;
     if (rrule) body.recurrence = rrule;
 
     // 「全部一起改」：日期時間改成「平移多少」，套到母行程上

@@ -78,7 +78,16 @@ function expand(e) {
   for (let i = 0; i < 800; i++) {
     const n = i * interval;
     const s = new Date(s0);
-    if (p.BYDAY) {
+    if (p.FREQ === 'MONTHLY' && p.BYDAY && /^-?\d/.test(p.BYDAY)) {
+      const m = /^(-?\d)(\w\w)$/.exec(p.BYDAY);
+      const wd = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'].indexOf(m[2]);
+      const first = new Date(s0.getFullYear(), s0.getMonth() + n, 1, s0.getHours(), s0.getMinutes());
+      const days = [];
+      for (let x = new Date(first); x.getMonth() === first.getMonth(); x.setDate(x.getDate() + 1)) if (x.getDay() === wd) days.push(new Date(x));
+      const pickd = Number(m[1]) > 0 ? days[Number(m[1]) - 1] : days[days.length - 1];
+      if (!pickd) continue;
+      s.setTime(pickd.getTime());
+    } else if (p.BYDAY) {
       s.setDate(s.getDate() + i);
       const wd = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][s.getDay()];
       if (!p.BYDAY.split(',').includes(wd)) { if (s > until) break; continue; }
