@@ -15,7 +15,7 @@ import {
 } from './dates.js';
 import { COLORS, COLOR_ORDER, colorLabel, setColorLabels, styleOf } from './categories.js';
 
-const APP_VERSION = '1.4.2';
+const APP_VERSION = '1.5.0';
 const CFG = window.APP_CONFIG || {};
 const SYNC_MS = Math.max(10000, Number(CFG.SYNC_INTERVAL_MS) || 30000);
 const MODE_KEY = 'leafcal.mode';
@@ -49,7 +49,7 @@ const THEMES = [
   { id: 'warm', name: '奶油珊瑚', dots: ['#FFF7EE', '#F6E6D6', '#C2533F'], bar: '#FFF7EE' },
   { id: 'purple', name: '莫蘭迪紫', dots: ['#F5F2F6', '#DED3E3', '#82708F'], bar: '#F5F2F6' },
   { id: 'blue', name: '莫蘭迪灰藍', dots: ['#F2F4F6', '#D2DCE4', '#647D8F'], bar: '#F2F4F6' },
-  { id: 'dark', name: '深色', dots: ['#1C1B20', '#34333B', '#B4624F'], bar: '#1C1B20' },
+  { id: 'dark', name: '深色', dots: ['#222B3A', '#E8829A', '#7DB8E0'], bar: '#222B3A' },
 ];
 function applyTheme(id) {
   const t = THEMES.find((x) => x.id === id) || THEMES[0];
@@ -282,7 +282,7 @@ function renderBanner() {
 
 function renderTabbar() {
   const tab = (id, icon, label, badge = false) =>
-    `<button class="tab" data-action="tab" data-tab="${id}" ${ui.tab === id ? 'aria-current="page"' : ''}>${icon}${label}${badge ? '<span class="badge" aria-label="有新動態"></span>' : ''}</button>`;
+    `<button class="tab" data-action="tab" data-tab="${id}" aria-label="${label}" title="${label}" ${ui.tab === id ? 'aria-current="page"' : ''}>${icon}<span class="tab-label">${label}</span>${badge ? '<span class="badge" aria-label="有新動態"></span>' : ''}</button>`;
   document.getElementById('tabbar').innerHTML =
     tab('calendar', I.cal, '行事曆') +
     tab('activity', I.bell, '動態', store.unseen > 0 && ui.tab !== 'activity') +

@@ -1,6 +1,6 @@
 // 小葉子日曆 Service Worker：讓 App 可以離線開啟、啟動更快
 // 每次更新程式碼時，把 VERSION 加一，手機上的舊快取就會被換掉。
-const VERSION = 'v1.4.2';
+const VERSION = 'v1.5.0';
 const SHELL_CACHE = 'leafcal-shell-' + VERSION;
 const FONT_CACHE = 'leafcal-fonts';
 
