@@ -15,7 +15,7 @@ import {
 } from './dates.js';
 import { COLORS, COLOR_ORDER, colorLabel, setColorLabels, styleOf } from './categories.js';
 
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.6.0';
 const CFG = window.APP_CONFIG || {};
 const SYNC_MS = Math.max(10000, Number(CFG.SYNC_INTERVAL_MS) || 30000);
 const MODE_KEY = 'leafcal.mode';
@@ -74,6 +74,8 @@ const svg = (d, size = 22, sw = 2) =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const I = {
   chevDown: svg('<path d="M6 9l6 6 6-6"/>', 16, 2.4),
+  triUp: svg('<path d="M6 15.5l6-7 6 7z" fill="currentColor" stroke-linejoin="round"/>', 16, 1.6),
+  triDown: svg('<path d="M6 8.5l6 7 6-7z" fill="currentColor" stroke-linejoin="round"/>', 16, 1.6),
   chevL: svg('<path d="M15 6l-6 6 6 6"/>', 20, 2.4),
   chevR: svg('<path d="M9 6l6 6-6 6"/>', 20, 2.4),
   arrow: svg('<path d="M9 6l6 6-6 6"/>', 16, 2.4),
@@ -355,6 +357,7 @@ function calendarTabHTML() {
     <div class="toolbar">
       <div class="seg" role="group" aria-label="檢視方式">${seg('month', '月')}${seg('week', '週')}${seg('day', '日')}${seg('list', '清單')}</div>
       <div class="pager">
+        ${ui.view === 'month' && !wide.matches ? `<button class="icon-btn fold-btn" data-action="toggle-dots" aria-label="${monthDots() ? '展開月曆，顯示行程名稱' : '收合月曆，只顯示點點'}" title="${monthDots() ? '展開月曆' : '收合月曆'}">${monthDots() ? I.triDown : I.triUp}</button>` : ''}
         <button class="icon-btn" data-action="prev" aria-label="上一頁">${I.chevL}</button>
         <button class="today-btn" data-action="today">今天</button>
         <button class="icon-btn" data-action="next" aria-label="下一頁">${I.chevR}</button>
@@ -454,7 +457,8 @@ function holidayBars(from, nDays) {
 function monthHTML() {
   const ms = startOfMonth(ui.cursor);
   const gs = startOfWeek(ms);
-  const weeks = Math.ceil((dayDiff(gs, ms) + daysInMonth(ms)) / 7);
+  // 比照 Moze：每個月固定顯示 6 排，換月時月曆高度不會跳動
+  const weeks = 6;
   const ge = addDays(gs, weeks * 7);
   ensureRange(gs, ge);
   const all = eventsBetween(gs, ge);
@@ -511,8 +515,7 @@ function dayListHTML(day) {
   const head = `${isToday ? '今天 ' : ''}${mdw(day)}${evs.length ? ` 有 ${evs.length} 件事` : ''}`;
   const hols = holidaysOn(day);
   let html = `<h2><span>${head}</span><span class="dl-actions">
-    <button class="link-btn" data-action="sticker-picker" data-date="${ymd(day)}" aria-label="幫這天加貼圖">＋貼圖</button>
-    ${ui.view === 'month' ? `<button class="link-btn" data-action="open-day" data-date="${ymd(day)}">時間軸</button>` : ''}</span></h2>`;
+    <button class="link-btn" data-action="sticker-picker" data-date="${ymd(day)}" aria-label="幫這天加貼圖">＋貼圖</button></span></h2>`;
   if (hols.length) {
     html += `<div class="hol-row">${hols.map((h) => `<span class="hol-chip ${h.off ? 'off' : ''}">${I.flag}${esc(h.name)}${h.off ? '（放假）' : ''}</span>`).join('')}</div>`;
   }
@@ -1516,6 +1519,7 @@ document.addEventListener('click', async (e) => {
     case 'prev': return move(-1);
     case 'next': return move(1);
     case 'today': return goToday();
+    case 'toggle-dots': { setMonthDots(!monthDotsPref()); return renderMain(); }
     case 'pick-day': {
       const d = parseYmd(t.dataset.date);
       if (sameDay(d, ui.selected) && !wide.matches) { ui.cursor = d; return setView('day'); }
