@@ -67,7 +67,7 @@ export async function listEvents(calId, params) {
   let pageToken, nextSyncToken = null;
   const base = params.syncToken
     ? { syncToken: params.syncToken, singleEvents: true, maxResults: 2500 }
-    : { timeMin: params.timeMin, timeMax: params.timeMax, singleEvents: true, maxResults: 2500 };
+    : { timeMin: params.timeMin, timeMax: params.timeMax, singleEvents: true, maxResults: 2500, q: params.q };
   let guard = 0;
   do {
     const r = await call(`/calendars/${enc(calId)}/events`, { query: { ...base, pageToken } });
@@ -77,6 +77,9 @@ export async function listEvents(calId, params) {
   } while (pageToken && ++guard < 40);
   return { items, nextSyncToken };
 }
+
+export const getEvent = (calId, eventId) =>
+  call(`/calendars/${enc(calId)}/events/${enc(eventId)}`);
 
 export const insertEvent = (calId, body) =>
   call(`/calendars/${enc(calId)}/events`, { method: 'POST', body });

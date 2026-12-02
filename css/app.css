@@ -99,6 +99,15 @@ body.app-mode { position: fixed; inset: 0; overflow: hidden; }
 .mv-bar.open-r { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .mv-bar.is-past { opacity: .5; }
 
+/* 節日：月曆格子裡只顯示文字 */
+.mv-bar.is-hol { font-weight: 700; padding: 0 2px; font-size: 10px; }
+.tg-allday-lanes .ad-bar.is-hol { color: var(--muted); font-weight: 700; background: none; padding: 0 2px; }
+.tg-allday-lanes .ad-bar.is-hol.off { color: var(--sun); }
+.tg-dh.is-off b { color: var(--sun); }
+.hol-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.hol-chip { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 10px; border-radius: 10px; background: #F6EEE6; color: var(--muted); font-size: 13px; font-weight: 700; }
+.hol-chip.off { background: #FDE3DF; color: var(--sun); }
+
 /* ---------- 當天清單 ---------- */
 .day-list { overflow-x: hidden; touch-action: pan-y; flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 8px; padding: 2px 4px calc(var(--tabbar-space) + 10px); }
 .day-list > * { flex: none; }
@@ -122,6 +131,17 @@ body.app-mode { position: fixed; inset: 0; overflow: hidden; }
 .ev-title { flex: 1; font-size: 15px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .empty { padding: 20px 16px; text-align: center; color: var(--muted); font-size: 14px; }
 .empty .btn { margin-top: 10px; }
+
+/* 搜尋 */
+.search-results { display: flex; flex-direction: column; gap: 8px; }
+.sr-head { font-size: 13px; color: var(--muted); margin: 8px 2px 0; }
+.ev-row.is-past { opacity: .6; }
+.ev-time small { font-size: 11px; opacity: .85; }
+.ev-sub { display: block; font-size: 12px; font-weight: 400; opacity: .85; }
+.scope-choice .sheet-actions { margin-top: 8px; }
+.scope .cat-chip span { background: #F6E6D6; color: var(--ink); }
+.field-row.two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.field-row.two > [hidden] { display: none; }
 
 /* ---------- 週 / 日時間軸 ---------- */
 .tg { overflow: hidden; display: flex; flex-direction: column; touch-action: pan-y; }
