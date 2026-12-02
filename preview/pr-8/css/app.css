@@ -158,6 +158,12 @@ body.app-mode { position: fixed; inset: 0; overflow: hidden; }
 .mv-cell.is-today .mv-num { background: var(--coral); color: #fff !important; font-weight: 700; }
 .mv-more { position: absolute; right: 3px; bottom: 1px; font-size: 9.5px; line-height: 1; color: var(--muted); font-weight: 700; }
 .mv-sticker { position: absolute; left: 1px; top: 3px; font-size: 12px; line-height: 1; letter-spacing: -2px; }
+.mv-week.is-dots { border-top: 0; }
+.mv-week.is-dots .mv-cell { padding-top: 3px; }
+.mv-dots { position: absolute; left: 0; right: 0; bottom: 4px; display: flex; justify-content: center; gap: 3px; pointer-events: none; }
+.mv-dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--dot); opacity: .75; }
+:root[data-theme="dark"] .mv-dots i { background: var(--dot-dark); opacity: 1; }
+.mv-week.is-dots .mv-sticker { top: 1px; font-size: 10px; }
 .mv-bar { position: absolute; height: 17px; font-size: 10.5px; line-height: 17px; padding: 0 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; border-radius: 8px; }
 .mv-bar.open-l { border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .mv-bar.open-r { border-top-right-radius: 0; border-bottom-right-radius: 0; }
