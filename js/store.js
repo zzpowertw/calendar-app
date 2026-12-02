@@ -3,7 +3,6 @@ import * as api from './api.js';
 import * as demo from './demo.js';
 import { LS } from './auth.js';
 import { addMonths, startOfMonth, parseYmd, addDays, toRFC3339, firstDayOf, lastDayOf } from './dates.js';
-import { catKeyFromHex } from './categories.js';
 
 const CACHE_KEY = 'leafcal.cache.v1';
 const PREF_KEY = 'leafcal.calPrefs';
@@ -35,7 +34,10 @@ const backend = () => (store.mode === 'demo' ? demo : api);
 
 function slim(g) {
   const { id, summary, start, end, colorId, location, description, updated, htmlLink, recurringEventId, status } = g;
-  return { id, summary, start, end, colorId, location, description, updated, htmlLink, recurringEventId, status };
+  const sticker = g.extendedProperties && g.extendedProperties.shared && g.extendedProperties.shared.leafcalSticker;
+  const out = { id, summary, start, end, colorId, location, description, updated, htmlLink, recurringEventId, status };
+  if (sticker) out.extendedProperties = { shared: { leafcalSticker: sticker } };
+  return out;
 }
 
 function normalize(calId, g) {
@@ -65,6 +67,8 @@ function normalize(calId, g) {
     updated: g.updated || '',
     htmlLink: g.htmlLink || '',
     recurring: !!g.recurringEventId,
+    // 貼圖：一個全天行程，extendedProperties 裡標記 leafcalSticker（存在 Google，所以會跨裝置同步）
+    sticker: (g.extendedProperties && g.extendedProperties.shared && g.extendedProperties.shared.leafcalSticker) || null,
     g: slim(g),
   };
 }
@@ -151,7 +155,6 @@ export async function refreshCalendars() {
       id: c.id,
       name: c.summaryOverride || c.summary || c.id,
       color: c.backgroundColor || '#4285F4',
-      cat: catKeyFromHex(c.backgroundColor),
       primary: !!c.primary,
       writable: c.accessRole === 'owner' || c.accessRole === 'writer',
       visible: p[c.id] !== undefined ? !!p[c.id] : !!(c.selected || c.primary),
