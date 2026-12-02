@@ -6,7 +6,7 @@ import {
   eventsBetween, eventsOnDay, calById, visibleCalendars, defaultCalendar, setCalendarVisible,
   createEvent, updateEvent, deleteEvent, markChangesSeen, updateSeries, deleteSeries,
   searchLocal, searchRemote, holidaysOn, holidaysEnabled, setHolidaysEnabled, loadHolidays,
-  addComment, deleteComment, setPinned, loadMemos, createMemo, updateMemo, deleteMemo, memoByKey,
+  getDefaultCalId, setDefaultCalId, addComment, deleteComment, setPinned, loadMemos, createMemo, updateMemo, deleteMemo, memoByKey,
 } from './store.js';
 import {
   WD, pad, startOfDay, addDays, addMinutes, startOfMonth, addMonths, startOfWeek, daysInMonth,
@@ -15,7 +15,7 @@ import {
 } from './dates.js';
 import { COLORS, COLOR_ORDER, colorLabel, setColorLabels, styleOf } from './categories.js';
 
-const APP_VERSION = '1.4.1';
+const APP_VERSION = '1.4.2';
 const CFG = window.APP_CONFIG || {};
 const SYNC_MS = Math.max(10000, Number(CFG.SYNC_INTERVAL_MS) || 30000);
 const MODE_KEY = 'leafcal.mode';
@@ -836,7 +836,7 @@ function settingsHTML() {
   const cals = store.calendars.map((c) => `
     <label class="list-item" style="cursor:pointer">
       <span class="dot" style="background:${esc(c.color)}"></span>
-      <span style="flex:1">${esc(c.name)}${c.primary ? ' <span class="muted">（主要）</span>' : ''}${c.writable ? '' : ' <span class="muted">（唯讀）</span>'}</span>
+      <span style="flex:1">${esc(c.name)}${c.primary ? ' <span class="muted">（Google 主要）</span>' : ''}${defaultCalendar() && defaultCalendar().id === c.id ? ' <span class="def-tag">預設</span>' : ''}${c.writable ? '' : ' <span class="muted">（唯讀）</span>'}</span>
       <input type="checkbox" class="switch" data-action="toggle-cal" data-cal="${esc(c.id)}" ${c.visible ? 'checked' : ''} aria-label="顯示 ${esc(c.name)}">
     </label>`).join('');
   return `<div class="page">
@@ -854,6 +854,9 @@ function settingsHTML() {
     </section>
     <section class="card section"><h2>要顯示的日曆</h2>
       <div class="list">${cals || '<p class="muted">同步後會列出您的 Google 日曆</p>'}</div>
+      ${store.calendars.filter((c) => c.writable).length > 1 ? `<label class="field" style="margin-top:8px">新增行程、貼圖、備忘錄時預設放在
+        <select data-action="set-default-cal">${store.calendars.filter((c) => c.writable).map((c) => `<option value="${esc(c.id)}" ${defaultCalendar() && defaultCalendar().id === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+      </label>` : ''}
     </section>
     <section class="card section"><h2>主題顏色</h2>
       <div class="theme-pick" role="group" aria-label="主題顏色">${THEMES.map((t) => `<button data-action="set-theme" data-theme="${t.id}" aria-pressed="${currentTheme === t.id}">
@@ -1625,6 +1628,7 @@ document.addEventListener('change', (e) => {
   if (t.dataset.action === 'week-start') { setWeekStart(t.checked ? 1 : 0); toast(t.checked ? '一週從星期一開始' : '一週從星期日開始'); }
   if (t.dataset.action === 'toggle-holidays') setHolidaysEnabled(t.checked);
   if (t.dataset.action === 'memo-check') toggleMemoItem(t);
+  if (t.dataset.action === 'set-default-cal') { setDefaultCalId(t.value); toast('之後新增會預設放在「' + ((calById(t.value) || {}).name || '') + '」'); }
 });
 
 // 記住「進階」有沒有打開（自動同步重畫時不會被收起來）
