@@ -9,7 +9,17 @@ export const addDays = (d, n) =>
 export const addMinutes = (d, n) => new Date(d.getTime() + n * 60000);
 export const startOfMonth = (d) => new Date(d.getFullYear(), d.getMonth(), 1);
 export const addMonths = (d, n) => new Date(d.getFullYear(), d.getMonth() + n, 1);
-export const startOfWeek = (d) => addDays(startOfDay(d), -d.getDay()); // 週日開始
+// 一週從星期幾開始：0＝星期日、1＝星期一（設定頁可改，存在這台裝置）
+let weekStart = 0;
+try { weekStart = localStorage.getItem('leafcal.weekStart') === '1' ? 1 : 0; } catch { /* ignore */ }
+export const getWeekStart = () => weekStart;
+export function setWeekStart(n) {
+  weekStart = n === 1 ? 1 : 0;
+  try { localStorage.setItem('leafcal.weekStart', String(weekStart)); } catch { /* ignore */ }
+}
+export const startOfWeek = (d) => addDays(startOfDay(d), -((d.getDay() - weekStart + 7) % 7));
+/** 依一週開始日排好的星期索引，例如 [1,2,3,4,5,6,0] */
+export const weekOrder = () => Array.from({ length: 7 }, (_, i) => (i + weekStart) % 7);
 export const daysInMonth = (d) => new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
 
 export const sameDay = (a, b) =>

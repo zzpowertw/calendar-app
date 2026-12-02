@@ -4,16 +4,18 @@ import { LS } from './auth.js';
 import {
   store, subscribe, setMode, loadCache, clearAll, refreshCalendars, syncAll, ensureRange,
   eventsBetween, eventsOnDay, calById, visibleCalendars, defaultCalendar, setCalendarVisible,
-  createEvent, updateEvent, deleteEvent, markChangesSeen,
+  createEvent, updateEvent, deleteEvent, markChangesSeen, updateSeries, deleteSeries,
+  searchLocal, searchRemote, holidaysOn, holidaysEnabled, setHolidaysEnabled, loadHolidays,
+  addComment, deleteComment, setPinned, loadMemos, createMemo, updateMemo, deleteMemo, memoByKey,
 } from './store.js';
 import {
   WD, pad, startOfDay, addDays, addMinutes, startOfMonth, addMonths, startOfWeek, daysInMonth,
   sameDay, dayDiff, ymd, hm, parseYmd, combine, toRFC3339, md, mdw, timeZone, firstDayOf, lastDayOf,
-  isMultiDay, relTime,
+  isMultiDay, relTime, weekOrder, getWeekStart, setWeekStart,
 } from './dates.js';
 import { COLORS, COLOR_ORDER, colorLabel, setColorLabels, styleOf } from './categories.js';
 
-const APP_VERSION = '1.1.2';
+const APP_VERSION = '1.3.0';
 const CFG = window.APP_CONFIG || {};
 const SYNC_MS = Math.max(10000, Number(CFG.SYNC_INTERVAL_MS) || 30000);
 const MODE_KEY = 'leafcal.mode';
@@ -30,7 +32,7 @@ const wide = window.matchMedia('(min-width: 900px)');
 const ui = {
   screen: 'login', // 'login' | 'app'
   tab: 'calendar',
-  view: ['month', 'week', 'day'].includes(LS.get(VIEW_KEY)) ? LS.get(VIEW_KEY) : 'month',
+  view: ['month', 'week', 'day', 'list'].includes(LS.get(VIEW_KEY)) ? LS.get(VIEW_KEY) : 'month',
   cursor: startOfDay(new Date()),
   selected: startOfDay(new Date()),
   tgScroll: null,
@@ -62,6 +64,10 @@ const I = {
   newI: svg('<path d="M12 5v14M5 12h14"/>', 18, 2.4),
   editI: svg('<path d="M4 20h4L19 9l-4-4L4 16z"/>', 18),
   trashI: svg('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>', 18),
+  copyI: svg('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 00-1-1H5a1 1 0 00-1 1v10a1 1 0 001 1h3"/>', 18),
+  repeat: svg('<path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 014-4h12M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 01-4 4H4"/>', 18),
+  bell18: svg('<path d="M6 8a6 6 0 0112 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 004 0"/>', 18),
+  flag: svg('<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>', 18),
 };
 
 // ---------- 提示 ----------
@@ -78,7 +84,7 @@ function evStyle(ev) {
   return styleOf(ev, calById(ev.calId));
 }
 // 一天裡的「行程」與「貼圖」分開
-const plainOn = (day) => eventsOnDay(day).filter((e) => !e.sticker);
+const plainOn = (day) => eventsOnDay(day).filter((e) => !e.sticker && !e.holiday);
 const stickersOn = (day) => eventsOnDay(day).filter((e) => e.sticker);
 
 // iPhone 瀏海／底部橫條的安全區高度
@@ -268,6 +274,8 @@ function renderMain() {
   // 保留時間軸的捲動位置
   const sc = main.querySelector('.tg-scroll');
   if (sc) ui.tgScroll = sc.scrollTop;
+  const oag = main.querySelector('.agenda-scroll');
+  if (oag) ui.agScroll = oag.scrollTop; else ui.agKey = null;
   const odl = main.querySelector('.day-list');
   if (odl) ui.dayListScroll = odl.scrollTop;
   if (ui.tab === 'calendar') main.innerHTML = calendarTabHTML();
@@ -283,6 +291,14 @@ function renderMain() {
   if (dl) {
     ui.dayListKey = ymd(ui.selected);
     dl.addEventListener('scroll', () => { ui.dayListScroll = dl.scrollTop; }, { passive: true });
+  }
+  // 清單檢視：換月份時捲到今天
+  const ag = main.querySelector('.agenda-scroll');
+  if (ag) {
+    const k = ymd(startOfMonth(ui.cursor));
+    if (ui.agKey !== k) { ui.agKey = k; const t = ag.querySelector('#ag-today'); ag.scrollTop = t ? t.offsetTop - 8 : 0; }
+    else ag.scrollTop = ui.agScroll || 0;
+    ag.addEventListener('scroll', () => { ui.agScroll = ag.scrollTop; }, { passive: true });
   }
   ui.lastTab = ui.tab;
   const nsc = main.querySelector('.tg-scroll');
@@ -301,12 +317,13 @@ function renderMain() {
 function calendarTabHTML() {
   const seg = (v, label) => `<button data-action="view" data-view="${v}" aria-pressed="${ui.view === v}">${label}</button>`;
   const body = ui.view === 'month' ? monthHTML()
+    : ui.view === 'list' ? listViewHTML()
     : ui.view === 'week' ? timeGridHTML(Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(ui.cursor), i)))
       : timeGridHTML([ui.cursor]);
-  const showList = ui.view === 'month' || wide.matches;
+  const showList = ui.view === 'month' || (wide.matches && ui.view !== 'list');
   return `<div class="cal-tab">
     <div class="toolbar">
-      <div class="seg" role="group" aria-label="檢視方式">${seg('month', '月')}${seg('week', '週')}${seg('day', '日')}</div>
+      <div class="seg" role="group" aria-label="檢視方式">${seg('month', '月')}${seg('week', '週')}${seg('day', '日')}${seg('list', '清單')}</div>
       <div class="pager">
         <button class="icon-btn" data-action="prev" aria-label="上一頁">${I.chevL}</button>
         <button class="today-btn" data-action="today">今天</button>
@@ -314,7 +331,7 @@ function calendarTabHTML() {
       </div>
     </div>
     <div class="cal-layout">
-      <section class="card ${ui.view === 'month' ? 'month' : 'tg'} ${ui.view === 'day' ? 'days-1' : ''}" id="cal-surface" aria-label="行事曆">${body}</section>
+      <section class="card ${ui.view === 'month' ? 'month' : ui.view === 'list' ? 'agenda' : 'tg'} ${ui.view === 'day' ? 'days-1' : ''}" id="cal-surface" aria-label="行事曆">${body}</section>
       ${showList ? `<aside class="day-list" aria-live="polite">${dayListHTML(ui.selected)}</aside>` : ''}
     </div></div>`;
 }
@@ -330,7 +347,8 @@ function layoutBars(rangeStart, nDays, events, maxLanes) {
     const e = Math.min(nDays - 1, dayDiff(rangeStart, l));
     segs.push({ ev, col: s, span: e - s + 1, openL: f < rangeStart, openR: l >= rangeEnd });
   }
-  segs.sort((a, b) => (a.col - b.col) || (b.span - a.span) || (b.ev.allDay - a.ev.allDay) || (a.ev.start - b.ev.start));
+  // 節日先排（固定在最上面那一條），再排行程
+  segs.sort((a, b) => (!!b.ev.hol - !!a.ev.hol) || (a.col - b.col) || (b.span - a.span) || (b.ev.allDay - a.ev.allDay) || (a.ev.start - b.ev.start));
   const lanes = [];
   const hidden = new Array(nDays).fill(0);
   const shown = [];
@@ -345,6 +363,64 @@ function layoutBars(rangeStart, nDays, events, maxLanes) {
   return { shown, hidden, laneCount: Math.min(lanes.length, maxLanes) };
 }
 
+// ---------- 直式清單檢視：整個月一天一天往下排 ----------
+function listViewHTML() {
+  const ms = startOfMonth(ui.cursor);
+  const n = daysInMonth(ms);
+  ensureRange(ms, addDays(ms, n));
+  const today = startOfDay(new Date());
+  let html = '<div class="agenda-scroll">';
+  let any = false;
+  for (let i = 0; i < n; i++) {
+    const d = addDays(ms, i);
+    const evs = sortPinned(plainOn(d));
+    const st = stickersOn(d);
+    const hols = holidaysOn(d);
+    const isToday = sameDay(d, today);
+    if (!evs.length && !st.length && !hols.length && !isToday) continue;
+    any = true;
+    const c = d.getDay();
+    const off = hols.some((h) => h.off);
+    html += `<div class="ag-day ${isToday ? 'is-today' : ''} ${d < today ? 'is-past' : ''}" ${isToday ? 'id="ag-today"' : ''}>
+      <button class="ag-date" data-action="open-day" data-date="${ymd(d)}" aria-label="${mdw(d)}，看時間軸">
+        <b class="${c === 0 || off ? 'sun' : c === 6 ? 'sat' : ''}">${d.getDate()}</b><span class="${c === 0 || off ? 'sun' : c === 6 ? 'sat' : ''}">${WD[c]}</span>
+        ${st.length ? `<i aria-hidden="true">${esc(st.slice(0, 2).map((e) => e.sticker).join(''))}</i>` : ''}
+      </button>
+      <div class="ag-list">
+        ${hols.map((h) => `<span class="hol-chip ${h.off ? 'off' : ''}">${I.flag}${esc(h.name)}</span>`).join('')}
+        ${evs.map((ev) => evRowHTML(ev, d)).join('')}
+        ${!evs.length && isToday ? '<p class="muted" style="margin:6px 0;font-size:14px">今天沒有行程 (⁠◍⁠•⁠ᴗ⁠•⁠◍⁠)</p>' : ''}
+      </div></div>`;
+  }
+  if (!any) html += '<p class="empty">這個月還沒有行程</p>';
+  return html + '</div>';
+}
+
+/** 釘選的行程排最前面 */
+function sortPinned(evs) {
+  return evs.slice().sort((a, b) => (b.pinned - a.pinned));
+}
+function evRowHTML(ev, day) {
+  const st = evStyle(ev);
+  return `<button class="ev-row" data-action="open-event" data-key="${esc(ev.key)}" style="background:${st.bg};color:${st.fg}">
+      <span class="ev-time">${esc(timeLabel(ev, day))}</span>
+      <span class="ev-title">${ev.pinned ? '<span aria-label="已釘選">📌</span> ' : ''}${esc(ev.title)}${ev.comments && ev.comments.length ? ` <span class="ev-badge" aria-label="${ev.comments.length} 則留言">💬${ev.comments.length}</span>` : ''}</span>
+      ${I.arrow}
+    </button>`;
+}
+
+/** 節日當成「假的全天行程」排進彩條（只顯示文字，點不下去） */
+function holidayBars(from, nDays) {
+  const out = [];
+  for (let i = 0; i < nDays; i++) {
+    const d = addDays(from, i);
+    for (const h of holidaysOn(d)) {
+      out.push({ hol: true, off: h.off, title: h.name, allDay: true, start: d, end: addDays(d, 1), key: 'hol|' + ymd(d) + h.name });
+    }
+  }
+  return out;
+}
+
 function monthHTML() {
   const ms = startOfMonth(ui.cursor);
   const gs = startOfWeek(ms);
@@ -352,13 +428,13 @@ function monthHTML() {
   const ge = addDays(gs, weeks * 7);
   ensureRange(gs, ge);
   const all = eventsBetween(gs, ge);
-  const evs = all.filter((e) => !e.sticker);
+  const evs = all.filter((e) => !e.sticker && !e.holiday).concat(holidayBars(gs, weeks * 7));
   const today = startOfDay(new Date());
   const rowH = monthRowHeight(weeks);
   const barTop = wide.matches ? 34 : 29;
   const barGap = wide.matches ? 22 : 19;
   const maxLanes = Math.max(1, Math.floor((rowH - barTop - 2) / barGap));
-  let html = `<div class="mv-head" aria-hidden="true">${WD.map((w, i) => `<span class="${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}">${w}</span>`).join('')}</div>`;
+  let html = `<div class="mv-head" aria-hidden="true">${weekOrder().map((i) => `<span class="${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}">${WD[i]}</span>`).join('')}</div>`;
   for (let w = 0; w < weeks; w++) {
     const ws = addDays(gs, w * 7);
     const { shown, hidden } = layoutBars(ws, 7, evs, maxLanes);
@@ -369,18 +445,20 @@ function monthHTML() {
       const cls = ['mv-cell', other && 'is-other', sameDay(d, today) && 'is-today', sameDay(d, ui.selected) && 'is-selected'].filter(Boolean).join(' ');
       const n = plainOn(d).length;
       const st = stickersOn(d).map((e) => e.sticker);
+      const off = holidaysOn(d).some((h) => h.off);
+      const dow = d.getDay();
       html += `<button class="${cls}" data-action="pick-day" data-date="${ymd(d)}" aria-label="${d.getMonth() + 1} 月 ${d.getDate()} 日，${n ? n + ' 件行程' : '沒有行程'}" ${sameDay(d, ui.selected) ? 'aria-current="date"' : ''}>
-        <span class="mv-num ${c === 0 ? 'sun' : c === 6 ? 'sat' : ''}">${d.getDate()}</span>
+        <span class="mv-num ${dow === 0 || off ? 'sun' : dow === 6 ? 'sat' : ''}">${d.getDate()}</span>
         ${st.length ? `<span class="mv-sticker" aria-hidden="true">${esc(st.slice(0, 2).join(''))}</span>` : ''}
         ${hidden[c] ? `<span class="mv-more" aria-hidden="true">+${hidden[c]}</span>` : ''}
       </button>`;
     }
     html += '</div>';
     for (const sg of shown) {
-      const st = evStyle(sg.ev);
-      const past = lastDayOf(sg.ev) < today;
-      const cls = ['mv-bar', sg.openL && 'open-l', sg.openR && 'open-r', past && 'is-past'].filter(Boolean).join(' ');
-      html += `<span class="${cls}" aria-hidden="true" style="left:calc(${(sg.col * 100) / 7}% + 2px);width:calc(${(sg.span * 100) / 7}% - 4px);top:${barTop + sg.lane * barGap}px;background:${st.bg};color:${st.fg}">${esc(sg.ev.title)}</span>`;
+      const st = sg.ev.hol ? { bg: 'transparent', fg: sg.ev.off ? 'var(--sun)' : 'var(--muted)' } : evStyle(sg.ev);
+      const past = !sg.ev.hol && lastDayOf(sg.ev) < today;
+      const cls = ['mv-bar', sg.ev.hol && 'is-hol', sg.openL && 'open-l', sg.openR && 'open-r', past && 'is-past'].filter(Boolean).join(' ');
+      html += `<span class="${cls}" aria-hidden="true" style="left:calc(${(sg.col * 100) / 7}% + 2px);width:calc(${(sg.span * 100) / 7}% - 4px);top:${barTop + sg.lane * barGap}px;background:${st.bg};color:${st.fg}">${sg.ev.pinned ? '📌' : ''}${esc(sg.ev.title)}</span>`;
     }
     html += '</div>';
   }
@@ -392,9 +470,13 @@ function dayListHTML(day) {
   const stickers = stickersOn(day);
   const isToday = sameDay(day, new Date());
   const head = `${isToday ? '今天 ' : ''}${mdw(day)}${evs.length ? ` 有 ${evs.length} 件事` : ''}`;
+  const hols = holidaysOn(day);
   let html = `<h2><span>${head}</span><span class="dl-actions">
     <button class="link-btn" data-action="sticker-picker" data-date="${ymd(day)}" aria-label="幫這天加貼圖">＋貼圖</button>
     ${ui.view === 'month' ? `<button class="link-btn" data-action="open-day" data-date="${ymd(day)}">時間軸</button>` : ''}</span></h2>`;
+  if (hols.length) {
+    html += `<div class="hol-row">${hols.map((h) => `<span class="hol-chip ${h.off ? 'off' : ''}">${I.flag}${esc(h.name)}${h.off ? '（放假）' : ''}</span>`).join('')}</div>`;
+  }
   if (stickers.length) {
     html += `<div class="sticker-row">${stickers.map((s) => `<button class="sticker-chip" data-action="open-event" data-key="${esc(s.key)}" aria-label="貼圖 ${esc(s.sticker)}，點一下可以刪除">${esc(s.sticker)}</button>`).join('')}</div>`;
   }
@@ -402,14 +484,7 @@ function dayListHTML(day) {
     html += `<div class="empty">這天沒有行程，好好休息 (⁠◍⁠•⁠ᴗ⁠•⁠◍⁠)<br><button class="btn small primary" data-action="new" data-date="${ymd(day)}">${I.newI}新增行程</button></div>`;
     return html;
   }
-  for (const ev of evs) {
-    const st = evStyle(ev);
-    html += `<button class="ev-row" data-action="open-event" data-key="${esc(ev.key)}" style="background:${st.bg};color:${st.fg}">
-      <span class="ev-time">${esc(timeLabel(ev, day))}</span>
-      <span class="ev-title">${esc(ev.title)}</span>
-      ${I.arrow}
-    </button>`;
-  }
+  for (const ev of sortPinned(evs)) html += evRowHTML(ev, day);
   return html;
 }
 
@@ -418,7 +493,7 @@ function timeGridHTML(days) {
   const start = days[0], end = addDays(days[n - 1], 1);
   ensureRange(start, end);
   const allEvs = eventsBetween(start, end);
-  const evs = allEvs.filter((e) => !e.sticker);
+  const evs = allEvs.filter((e) => !e.sticker && !e.holiday);
   const today = startOfDay(new Date());
   const now = new Date();
   const hourH = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hour-h')) || 48;
@@ -427,18 +502,24 @@ function timeGridHTML(days) {
   let html = `<div class="tg-head" style="--n:${n}"><div></div>`;
   for (const d of days) {
     const c = d.getDay();
-    html += `<button class="tg-dh ${sameDay(d, today) ? 'is-today' : ''}" data-action="open-day" data-date="${ymd(d)}" aria-label="${mdw(d)}">
-      <span class="${c === 0 ? 'sun' : c === 6 ? 'sat' : ''}">${WD[c]}</span><b>${d.getDate()}</b>${(() => { const st = stickersOn(d); return st.length ? `<i class="tg-sticker" aria-hidden="true">${esc(st.slice(0, 2).map((e) => e.sticker).join(''))}</i>` : ''; })()}</button>`;
+    const hols = holidaysOn(d);
+    const off = hols.some((h) => h.off);
+    html += `<button class="tg-dh ${sameDay(d, today) ? 'is-today' : ''} ${off ? 'is-off' : ''}" data-action="open-day" data-date="${ymd(d)}" aria-label="${mdw(d)}${hols.length ? '，' + esc(hols.map((h) => h.name).join('、')) : ''}" title="${esc(hols.map((h) => h.name).join('、'))}">
+      <span class="${c === 0 || off ? 'sun' : c === 6 ? 'sat' : ''}">${WD[c]}</span><b>${d.getDate()}</b>${(() => { const st = stickersOn(d); return st.length ? `<i class="tg-sticker" aria-hidden="true">${esc(st.slice(0, 2).map((e) => e.sticker).join(''))}</i>` : ''; })()}</button>`;
   }
   html += '</div>';
 
   // 全天 / 跨天
-  const top = evs.filter(isMultiDay);
+  const top = evs.filter(isMultiDay).concat(holidayBars(start, n));
   const { shown, hidden, laneCount } = layoutBars(start, n, top, 3);
   const moreTotal = hidden.reduce((a, b) => a + b, 0);
   html += `<div class="tg-allday" style="--n:${n}"><div class="tg-allday-label">全天</div>
     <div class="tg-allday-lanes" style="height:${Math.max(1, laneCount) * 23 + 3 + (moreTotal ? 14 : 0)}px">`;
   for (const sg of shown) {
+    if (sg.ev.hol) {
+      html += `<span class="ad-bar is-hol ${sg.ev.off ? 'off' : ''}" style="left:calc(${(sg.col * 100) / n}% + 2px);width:calc(${(sg.span * 100) / n}% - 4px);top:${3 + sg.lane * 23}px">${esc(sg.ev.title)}</span>`;
+      continue;
+    }
     const st = evStyle(sg.ev);
     const cls = ['ad-bar', sg.openL && 'open-l', sg.openR && 'open-r'].filter(Boolean).join(' ');
     html += `<button class="${cls}" data-action="open-event" data-key="${esc(sg.ev.key)}" style="left:calc(${(sg.col * 100) / n}% + 2px);width:calc(${(sg.span * 100) / n}% - 4px);top:${3 + sg.lane * 23}px;background:${st.bg};color:${st.fg}">${esc(sg.ev.title)}</button>`;
@@ -532,11 +613,200 @@ function activityHTML() {
   return html + '</div>';
 }
 
+// ---------- 備忘錄分頁 ----------
+// 內容格式：一般文字＋「☐ 項目」「☑ 項目」勾選清單
+function parseMemo(desc) {
+  const items = [], note = [];
+  for (const line of htmlToText(desc).split('\n')) {
+    const m = /^\s*([☐☑✅□■]|\[( |x|X)\])\s*(.*)$/.exec(line);
+    if (m) items.push({ done: m[1] === '☑' || m[1] === '✅' || m[1] === '■' || /x/i.test(m[2] || ''), text: m[3] });
+    else note.push(line);
+  }
+  return { items, note: note.join('\n').trim() };
+}
+function buildMemo(note, items) {
+  const lines = [];
+  if (note.trim()) lines.push(note.trim());
+  for (const it of items) if (it.text.trim()) lines.push(`${it.done ? '☑' : '☐'} ${it.text.trim()}`);
+  return lines.join('\n');
+}
+
 function memoHTML() {
-  return `<div class="page"><section class="card section" style="text-align:center;padding:36px 20px">
-    <div style="font-size:40px;color:var(--coral)" aria-hidden="true">${svg('<path d="M5 3h10l4 4v14H5z"/><path d="M9 11h6M9 15h6"/>', 48, 1.8)}</div>
-    <h2>備忘錄還在準備中</h2>
-    <p class="muted">這個分頁會在之後的版本加入，敬請期待 (⁠≧⁠▽⁠≦⁠)</p></section></div>`;
+  if (!store.memosLoaded && !store.memos.length) loadMemos();
+  const writable = store.calendars.filter((c) => c.writable && c.visible);
+  let html = `<div class="page">
+    <form class="card section memo-quick" id="memo-quick">
+      <label class="sr-only" for="memo-quick-input">新增備忘錄</label>
+      <input id="memo-quick-input" maxlength="200" placeholder="快速記一筆，按 Enter 新增" autocomplete="off" enterkeyhint="done">
+      <button type="submit" class="btn primary small">${I.newI}新增</button>
+      <button type="button" class="btn ghost small" data-action="memo-new">清單</button>
+    </form>`;
+  if (!store.memos.length) {
+    html += `<section class="card section" style="text-align:center;padding:30px 20px">
+      <div style="color:var(--coral)" aria-hidden="true">${svg('<path d="M5 3h10l4 4v14H5z"/><path d="M9 11h6M9 15h6"/>', 44, 1.8)}</div>
+      <h2>${store.memosLoaded ? '還沒有備忘錄' : '讀取中…'}</h2>
+      <p class="muted">購物清單、想去的地方、還沒決定日期的事，都可以先記在這裡 (⁠◍⁠•⁠ᴗ⁠•⁠◍⁠)<br>日期確定後按「排進行事曆」就會變成行程。</p></section>`;
+  }
+  for (const m of store.memos) {
+    const cal = calById(m.calId);
+    const { items, note } = parseMemo(m.description);
+    const done = items.filter((i) => i.done).length;
+    const canEdit = cal ? cal.writable : false;
+    html += `<section class="card section memo-card">
+      <div class="memo-head">
+        <h2>${m.pinned ? '📌 ' : ''}${esc(m.title)}</h2>
+        ${cal ? `<span class="memo-cal"><span class="dot" style="background:${esc(cal.color)}"></span>${esc(cal.name)}</span>` : ''}
+      </div>
+      ${note ? `<p class="memo-note">${linkify(note)}</p>` : ''}
+      ${items.length ? `<div class="memo-items">${items.map((it, i) => `<label class="memo-item ${it.done ? 'done' : ''}">
+        <input type="checkbox" data-action="memo-check" data-key="${esc(m.key)}" data-i="${i}" ${it.done ? 'checked' : ''} ${canEdit ? '' : 'disabled'}>
+        <span>${esc(it.text)}</span></label>`).join('')}</div>
+        <p class="muted memo-count">完成 ${done} / ${items.length}</p>` : ''}
+      ${m.comments.length ? `<p class="muted memo-count">💬 ${m.comments.length} 則留言</p>` : ''}
+      <div class="memo-actions">
+        <button class="link-btn" data-action="memo-edit" data-key="${esc(m.key)}">${canEdit ? '編輯' : '查看'}</button>
+        ${canEdit ? `<button class="link-btn" data-action="memo-schedule" data-key="${esc(m.key)}">排進行事曆</button>` : ''}
+      </div>
+    </section>`;
+  }
+  if (!writable.length && store.calendars.length) html += '<p class="muted" style="text-align:center">沒有可以寫入的日曆，只能查看。</p>';
+  return html + '<p class="muted" style="text-align:center;font-size:12px">備忘錄存在 Google 日曆裡（2000/1/1 那天），共用日曆的人也看得到。</p></div>';
+}
+
+function openMemoEditor(m) {
+  const isNew = !m;
+  const writable = store.calendars.filter((c) => c.writable);
+  if (isNew && !writable.length) { toast('沒有可以寫入的日曆'); return; }
+  const cal = m && calById(m.calId);
+  const canEdit = isNew || (cal ? cal.writable : false);
+  const { items, note } = m ? parseMemo(m.description) : { items: [], note: '' };
+  const def = defaultCalendar();
+  const sheet = openSheet(`<form class="sheet-body" id="memo-editor" novalidate>
+    <h2>${isNew ? '新增備忘錄' : canEdit ? '編輯備忘錄' : '備忘錄'}</h2>
+    <label class="field">標題<input name="title" maxlength="200" required value="${esc(m ? m.title : '')}" placeholder="例如：週末採買" ${canEdit ? '' : 'readonly'}></label>
+    <label class="field">勾選清單（一行一項）<textarea name="items" rows="5" placeholder="牛奶\n雞蛋\n衛生紙" ${canEdit ? '' : 'readonly'}>${esc(items.map((i) => i.text).join('\n'))}</textarea></label>
+    <label class="field">備註<textarea name="note" rows="2" ${canEdit ? '' : 'readonly'}>${esc(note)}</textarea></label>
+    ${isNew && writable.length > 1 ? `<label class="field">放在哪個日曆（共用日曆的話對方也看得到）
+      <select name="cal">${writable.map((c) => `<option value="${esc(c.id)}" ${def && c.id === def.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>` : ''}
+    ${m ? commentsHTML(m, canEdit) : ''}
+    <p class="form-error" role="alert" id="memo-error"></p>
+    ${canEdit ? `<div class="sheet-actions">
+      ${m ? `<button type="button" class="btn danger" data-action="memo-delete" data-key="${esc(m.key)}">${I.trashI}刪除</button>
+        <button type="button" class="btn ghost" data-action="memo-pin" data-key="${esc(m.key)}">${m.pinned ? '取消釘選' : '📌 釘選'}</button>` : '<button type="button" class="btn ghost" data-action="close-sheet">取消</button>'}
+      <button type="submit" class="btn primary">儲存</button>
+    </div>` : ''}
+  </form>`, isNew ? '新增備忘錄' : '備忘錄');
+  const f = sheet.querySelector('#memo-editor');
+  if (isNew) setTimeout(() => f.elements.namedItem('title').focus(), 250);
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!canEdit) return;
+    const err = sheet.querySelector('#memo-error');
+    const title = f.elements.namedItem('title').value.trim();
+    if (!title) { err.textContent = '請輸入標題'; return; }
+    // 保留原本已勾選的項目
+    const doneSet = new Set(items.filter((i) => i.done).map((i) => i.text.trim()));
+    const newItems = f.elements.namedItem('items').value.split('\n').map((t) => t.replace(/^\s*[-*•☐☑]\s*/, '').trim()).filter(Boolean)
+      .map((t) => ({ text: t, done: doneSet.has(t) }));
+    const desc = buildMemo(f.elements.namedItem('note').value, newItems);
+    const btn = f.querySelector('button[type=submit]');
+    btn.disabled = true;
+    try {
+      if (isNew) {
+        const sel = f.elements.namedItem('cal');
+        await createMemo(sel ? sel.value : def.id, title, desc);
+      } else {
+        await updateMemo(m, { summary: title, description: desc });
+      }
+      closeSheet();
+      toast(isNew ? '記下來了 (⁠≧⁠▽⁠≦⁠)' : '已儲存');
+    } catch (e2) {
+      err.textContent = actionErrorText(e2);
+      btn.disabled = false;
+      if (e2 && e2.name === 'AuthError') onAuthExpired();
+    }
+  });
+}
+
+async function quickMemo(input) {
+  const title = input.value.trim();
+  if (!title) return;
+  const def = defaultCalendar();
+  if (!def) return toast('沒有可以寫入的日曆');
+  input.disabled = true;
+  try {
+    await createMemo(def.id, title, '');
+    toast('記下來了 (⁠≧⁠▽⁠≦⁠)');
+    renderMain(); // 輸入框有焦點時不會自動重畫，這裡手動重畫
+    const ni = document.getElementById('memo-quick-input');
+    if (ni) ni.focus();
+    return;
+  } catch (e) { handleActionError(e); }
+  input.disabled = false;
+  input.focus();
+}
+
+async function toggleMemoItem(cb) {
+  const m = memoByKey(cb.dataset.key);
+  if (!m) return;
+  const { items, note } = parseMemo(m.description);
+  const i = Number(cb.dataset.i);
+  if (!items[i]) return;
+  items[i].done = cb.checked;
+  cb.closest('.memo-item').classList.toggle('done', cb.checked);
+  try { await updateMemo(m, { description: buildMemo(note, items) }); }
+  catch (e) { cb.checked = !cb.checked; handleActionError(e); }
+}
+
+// 排進行事曆：打開新增行程（內容帶入），存好後把備忘錄刪掉
+function scheduleMemo(m) {
+  const { items, note } = parseMemo(m.description);
+  const desc = buildMemo(note, items);
+  openEditor(null, {
+    copyFrom: { title: m.title, description: desc, location: '', colorId: null, calId: m.calId, allDay: false, reminders: null,
+      start: (() => { const d = new Date(ui.selected); d.setHours(9, 0, 0, 0); return d; })(),
+      end: (() => { const d = new Date(ui.selected); d.setHours(10, 0, 0, 0); return d; })() },
+    heading: '排進行事曆',
+    onSaved: async () => { try { await deleteMemo(m); } catch (e) { handleActionError(e); } },
+  });
+}
+
+// ---------- 留言 ----------
+function commentsHTML(ev, canWrite) {
+  const me = displayName();
+  return `<div class="comments" data-key="${esc(ev.key)}">
+    <h3>💬 留言${ev.comments.length ? `（${ev.comments.length}）` : ''}</h3>
+    ${ev.comments.map((c) => `<div class="comment">
+      <span class="avatar sm" aria-hidden="true">${esc((c.name || '?').slice(0, 1))}</span>
+      <div class="comment-body"><b>${esc(c.name || '某人')}</b><span class="muted">${c.at ? esc(relTime(new Date(c.at).toISOString())) : ''}</span>
+        <p>${linkify(c.text)}</p>
+        ${canWrite && c.name === me ? `<button type="button" class="link-btn" data-action="comment-del" data-key="${esc(ev.key)}" data-ckey="${esc(c.key)}">刪除</button>` : ''}
+      </div></div>`).join('')}
+    ${canWrite ? `<div class="comment-new">
+      <input class="comment-input" maxlength="280" placeholder="留言給一起看這個日曆的人…" aria-label="留言內容" enterkeyhint="send">
+      <button type="button" class="btn primary small" data-action="comment-add" data-key="${esc(ev.key)}">送出</button>
+    </div>` : ''}
+  </div>`;
+}
+
+// 留言／釘選改完後，原地更新面板
+function findAny(key) { return store.events.get(key) || memoByKey(key); }
+function refreshDetail(key) {
+  if (memoByKey(key)) return openMemoEditor(memoByKey(key));
+  const ev = store.events.get(key);
+  if (ev) openEvent(key);
+}
+async function addCommentFrom(btn) {
+  const ev = findAny(btn.dataset.key);
+  const input = btn.closest('.comment-new').querySelector('.comment-input');
+  const text = input.value.trim();
+  if (!ev || !text) return;
+  btn.disabled = true; input.disabled = true;
+  try {
+    const nev = await addComment(ev, displayName(), text);
+    refreshDetail(nev ? nev.key : ev.key);
+    setTimeout(() => { const c = document.querySelector('.sheet .comments'); if (c) c.scrollIntoView({ block: 'end' }); }, 50);
+  } catch (e) { btn.disabled = false; input.disabled = false; handleActionError(e); }
 }
 
 function settingsHTML() {
@@ -562,6 +832,11 @@ function settingsHTML() {
     </section>
     <section class="card section"><h2>要顯示的日曆</h2>
       <div class="list">${cals || '<p class="muted">同步後會列出您的 Google 日曆</p>'}</div>
+    </section>
+    <section class="card section"><h2>顯示設定</h2>
+      <label class="switch-row">一週從星期一開始<input type="checkbox" class="switch" data-action="week-start" ${getWeekStart() === 1 ? 'checked' : ''}></label>
+      <label class="switch-row">顯示台灣國定假日與節日<input type="checkbox" class="switch" data-action="toggle-holidays" ${holidaysEnabled() ? 'checked' : ''}></label>
+      <p class="muted" style="font-size:13px">假日資料來自 Google 公開的「台灣節日」日曆，放假的日子日期會變紅色。</p>
     </section>
     <section class="card section"><h2>顏色名稱</h2>
       <p class="muted" style="font-size:13px">顏色跟 Google 日曆的「活動顏色」一模一樣，在 Google 日曆上色的行程，這裡也會顯示同一種顏色。可以幫每個顏色取名字（例如 藍莓＝工作）。</p>
@@ -603,10 +878,10 @@ function openSheet(html, label) {
   const prevFocus = document.activeElement;
   const sheet = $sheetRoot.querySelector('.sheet');
   const onKey = (e) => { if (e.key === 'Escape') closeSheet(); };
-  sheet.addEventListener('keydown', onKey);
+  document.addEventListener('keydown', onKey);
   const first = sheet.querySelector('input:not([type=hidden]), button, select, textarea');
   if (first && wide.matches) first.focus();
-  sheetCleanup = () => { if (prevFocus && prevFocus.focus) try { prevFocus.focus({ preventScroll: true }); } catch { /* ignore */ } };
+  sheetCleanup = () => { document.removeEventListener('keydown', onKey); if (prevFocus && prevFocus.focus) try { prevFocus.focus({ preventScroll: true }); } catch { /* ignore */ } };
   return sheet;
 }
 function closeSheet() {
@@ -639,57 +914,153 @@ function openEvent(key) {
   const st = evStyle(ev);
   const writable = cal ? cal.writable : true;
   const desc = htmlToText(ev.description);
+  const rem = reminderText(ev);
   const sheet = openSheet(`
     <div class="sheet-body">
-      <span class="detail-chip" style="background:${st.bg};color:${st.fg}">${esc(st.label)}</span>
+      <div class="detail-top"><span class="detail-chip" style="background:${st.bg};color:${st.fg}">${esc(st.label)}</span>
+        ${writable ? `<button class="pin-btn ${ev.pinned ? 'on' : ''}" data-action="pin-event" data-key="${esc(ev.key)}" aria-pressed="${ev.pinned}">📌 ${ev.pinned ? '已釘選' : '釘選'}</button>` : ''}</div>
       <h2 class="detail-title">${esc(ev.title)}</h2>
       <div class="detail-row">${I.clock}<span>${esc(whenText(ev))}</span></div>
+      ${ev.recurring ? `<div class="detail-row">${I.repeat}<span>重複行程</span></div>` : ''}
+      ${rem ? `<div class="detail-row">${I.bell18}<span>${esc(rem)}</span></div>` : ''}
       ${cal ? `<div class="detail-row">${I.book}<span>${esc(cal.name)}</span></div>` : ''}
-      ${ev.location ? `<div class="detail-row">${I.pin}<span>${esc(ev.location)}</span></div>` : ''}
-      ${desc ? `<div class="detail-row">${I.text}<span class="detail-desc">${esc(desc)}</span></div>` : ''}
-      ${ev.recurring ? '<div class="note">這是重複行程中的「其中一次」，在這裡修改或刪除只會影響這一次。</div>' : ''}
+      ${ev.location ? `<div class="detail-row">${I.pin}<span>${esc(ev.location)} <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ev.location)}" target="_blank" rel="noopener">地圖</a></span></div>` : ''}
+      ${desc ? `<div class="detail-row">${I.text}<span class="detail-desc">${linkify(desc)}</span></div>` : ''}
       ${writable ? `<div class="sheet-actions">
         <button class="btn danger" data-action="delete-event" data-key="${esc(ev.key)}">${I.trashI}刪除</button>
+        <button class="btn ghost" data-action="copy-event" data-key="${esc(ev.key)}">${I.copyI}複製</button>
         <button class="btn primary" data-action="edit-event" data-key="${esc(ev.key)}">${I.editI}編輯</button>
-      </div>` : '<div class="note">這個日曆是唯讀的，只能查看。</div>'}
+      </div>` : `<div class="note">這個日曆是唯讀的，只能查看。</div>
+        <div class="sheet-actions"><button class="btn ghost" data-action="copy-event" data-key="${esc(ev.key)}">${I.copyI}複製到我的日曆</button></div>`}
+      ${commentsHTML(ev, writable)}
       ${store.mode === 'google' && ev.htmlLink ? `<a href="${esc(ev.htmlLink)}" target="_blank" rel="noopener" style="text-align:center;font-size:14px">在 Google 日曆開啟</a>` : ''}
     </div>`, '行程詳情');
   return sheet;
 }
 
+// 備註裡的網址變成可以點的連結
+function linkify(text) {
+  return esc(text).replace(/https?:\/\/[^\s<>"']+/g, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
+}
+
 async function onDeleteClick(btn) {
   const ev = store.events.get(btn.dataset.key);
   if (!ev) return closeSheet();
+  // 重複行程：先問要刪這一次還是全部
+  if (ev.recurring && !btn.dataset.scope) {
+    const box = btn.closest('.sheet-body');
+    if (box.querySelector('.scope-choice')) return;
+    box.insertAdjacentHTML('beforeend', `<div class="scope-choice note">這是重複行程，要刪除哪些？
+      <div class="sheet-actions">
+        <button class="btn danger small" data-action="delete-event" data-scope="one" data-key="${esc(ev.key)}">只刪這一次</button>
+        <button class="btn danger small" data-action="delete-event" data-scope="all" data-key="${esc(ev.key)}">刪除全部</button>
+      </div></div>`);
+    box.querySelector('.scope-choice').scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  const label = btn.innerHTML;
   if (!btn.classList.contains('armed')) {
     btn.classList.add('armed');
-    btn.innerHTML = '再點一次確認刪除';
-    setTimeout(() => { if (btn.isConnected) { btn.classList.remove('armed'); btn.innerHTML = I.trashI + '刪除'; } }, 4000);
+    btn.innerHTML = '再點一次確認';
+    setTimeout(() => { if (btn.isConnected) { btn.classList.remove('armed'); btn.innerHTML = label; } }, 4000);
     return;
   }
   btn.disabled = true;
   btn.textContent = '刪除中…';
   try {
-    await deleteEvent(ev);
+    if (btn.dataset.scope === 'all') await deleteSeries(ev); else await deleteEvent(ev);
     closeSheet();
-    toast(`已刪除「${ev.title}」`);
+    toast(btn.dataset.scope === 'all' ? `已刪除整串「${ev.title}」` : `已刪除「${ev.title}」`);
   } catch (e) {
     handleActionError(e);
     btn.disabled = false;
     btn.classList.remove('armed');
-    btn.innerHTML = I.trashI + '刪除';
+    btn.innerHTML = btn.dataset.scope === 'all' ? '刪除全部' : btn.dataset.scope === 'one' ? '只刪這一次' : I.trashI + '刪除';
   }
 }
 
-// ---------- 新增 / 編輯 ----------
+// ---------- 提醒與重複 ----------
+const REMIND_TIMED = [[0, '準時'], [5, '5 分鐘前'], [10, '10 分鐘前'], [15, '15 分鐘前'], [30, '30 分鐘前'], [60, '1 小時前'], [120, '2 小時前'], [1440, '1 天前'], [2880, '2 天前'], [10080, '1 週前']];
+const REMIND_ALLDAY = [[-540, '當天早上 9 點'], [900, '前一天早上 9 點'], [180, '前一天晚上 9 點'], [2340, '2 天前早上 9 點'], [9540, '1 週前早上 9 點']];
+function minutesText(m, allDay) {
+  const hit = (allDay ? REMIND_ALLDAY : REMIND_TIMED).find(([v]) => v === m);
+  if (hit) return hit[1];
+  if (m % 1440 === 0) return `${m / 1440} 天前`;
+  if (m % 60 === 0) return `${m / 60} 小時前`;
+  return `${m} 分鐘前`;
+}
+function reminderText(ev) {
+  if (ev.reminders === null || ev.reminders === undefined) return '';
+  if (!ev.reminders.length) return '不提醒';
+  return '提醒：' + ev.reminders.map((m) => minutesText(m, ev.allDay)).join('、');
+}
+function remindRowHTML(allDay, v, removable) {
+  return `<div class="remind-row"><select name="remind" aria-label="提醒時間">${removable ? reminderOptions(allDay, v).replace(/<option value="(none)?"[^>]*>[^<]*<\/option>/g, '') : reminderOptions(allDay, v)}</select>
+    ${removable ? '<button type="button" class="icon-btn small-x" data-action="del-remind" aria-label="移除這個提醒">✕</button>' : ''}</div>`;
+}
+// 第一個提醒選了「時間」才能再加，最多 3 個
+function syncRemindAdd(root) {
+  const rows = root.querySelectorAll('select[name=remind]');
+  const btn = root.querySelector('.add-remind');
+  if (btn) btn.hidden = rows.length >= 3 || !/^\d+$/.test(rows[0].value);
+}
+function reminderOptions(allDay, current) {
+  // current：'' = 日曆預設、'none' = 不提醒、數字字串 = 分鐘
+  const list = (allDay ? REMIND_ALLDAY : REMIND_TIMED).filter(([v]) => v >= 0);
+  const opts = [['', '日曆預設'], ['none', '不提醒'], ...list.map(([v, t]) => [String(v), t])];
+  if (current && !opts.some(([v]) => v === current)) opts.push([current, minutesText(Number(current), allDay)]);
+  return opts.map(([v, t]) => `<option value="${v}" ${v === current ? 'selected' : ''}>${esc(t)}</option>`).join('');
+}
+// 重複選項跟著開始日期變，例如「每週三」「每月第 1 個星期三」「每月 2 日」
+const BYDAY = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+function nthOfMonth(d) {
+  const n = Math.ceil(d.getDate() / 7);
+  const isLast = addDays(d, 7).getMonth() !== d.getMonth();
+  return { n, isLast };
+}
+function repeatOptions(d, current) {
+  if (isNaN(d)) d = startOfDay(new Date());
+  const w = WD[d.getDay()];
+  const { n, isLast } = nthOfMonth(d);
+  const opts = [['', '不重複'], ['DAILY', '每天'], ['WEEKLY', `每週${w}`], ['BIWEEKLY', `每兩週的週${w}`], ['WEEKDAYS', '每個平日（一～五）'],
+    ['MONTHLY', `每月 ${d.getDate()} 日`], ['MONTHLY_NTH', `每月第 ${n} 個星期${w}`]];
+  if (isLast) opts.push(['MONTHLY_LAST', `每月最後一個星期${w}`]);
+  opts.push(['YEARLY', `每年 ${d.getMonth() + 1} 月 ${d.getDate()} 日`]);
+  if (current === 'MONTHLY_LAST' && !isLast) current = 'MONTHLY_NTH';
+  return opts.map(([v, t]) => `<option value="${v}" ${v === current ? 'selected' : ''}>${esc(t)}</option>`).join('');
+}
+function buildRRule(kind, untilStr, allDay, startDay) {
+  if (!kind) return null;
+  const d = startDay && !isNaN(startDay) ? startDay : startOfDay(new Date());
+  const bd = BYDAY[d.getDay()];
+  let r = {
+    DAILY: 'FREQ=DAILY', WEEKDAYS: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR', WEEKLY: 'FREQ=WEEKLY', BIWEEKLY: 'FREQ=WEEKLY;INTERVAL=2',
+    MONTHLY: 'FREQ=MONTHLY', MONTHLY_NTH: `FREQ=MONTHLY;BYDAY=${nthOfMonth(d).n}${bd}`, MONTHLY_LAST: `FREQ=MONTHLY;BYDAY=-1${bd}`, YEARLY: 'FREQ=YEARLY',
+  }[kind];
+  if (!r) return null;
+  const u = parseYmd(untilStr);
+  if (!isNaN(u)) {
+    if (allDay) r += `;UNTIL=${ymd(u).replace(/-/g, '')}`;
+    else {
+      const end = new Date(u.getFullYear(), u.getMonth(), u.getDate(), 23, 59, 59);
+      r += `;UNTIL=${end.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')}`;
+    }
+  }
+  return ['RRULE:' + r];
+}
+
+// ---------- 新增 / 編輯 / 複製 ----------
 function openEditor(ev, preset = {}) {
   const isNew = !ev;
+  const src = ev || preset.copyFrom || null; // 複製：用原本的內容當底稿
+  const isCopy = isNew && !!preset.copyFrom;
   const writableCals = store.calendars.filter((c) => c.writable);
   if (isNew && !writableCals.length) { toast('沒有可以寫入的日曆'); return; }
   let start, end, allDay;
-  if (ev) {
-    allDay = ev.allDay;
-    start = ev.start;
-    end = ev.allDay ? lastDayOf(ev) : ev.end;
+  if (src) {
+    allDay = src.allDay;
+    start = src.start;
+    end = src.allDay ? lastDayOf(src) : src.end;
   } else {
     allDay = !!preset.allDay;
     const base = preset.date || ui.selected || startOfDay(new Date());
@@ -701,17 +1072,26 @@ function openEditor(ev, preset = {}) {
     }
     end = allDay ? startOfDay(start) : addMinutes(start, 60);
   }
-  const defCal = defaultCalendar();
-  const color0 = ev && ev.colorId && COLORS[ev.colorId] ? ev.colorId : '';
+  const srcCal = src && calById(src.calId);
+  const defCal = isCopy && srcCal && srcCal.writable ? srcCal : defaultCalendar();
+  const color0 = src && src.colorId && COLORS[src.colorId] ? src.colorId : '';
   const baseCal = ev ? calById(ev.calId) : defCal;
   const calStyle = styleOf({ colorId: null }, baseCal);
-  const desc0 = ev ? htmlToText(ev.description) : '';
+  const desc0 = src ? htmlToText(src.description) : '';
+  // 提醒可以有好幾個：初始值 [''] = 日曆預設、['none'] = 不提醒、['10','1440'] = 自訂
+  const rems0 = !src || src.reminders === null || src.reminders === undefined ? [''] : src.reminders.length ? src.reminders.map(String) : ['none'];
+  const isSeries = !!(ev && ev.recurring);
+  const title = preset.heading || (isCopy ? '複製行程' : isNew ? '新增行程' : '編輯行程');
   const sheet = openSheet(`
     <form class="sheet-body" id="editor" novalidate>
-      <h2>${isNew ? '新增行程' : '編輯行程'}</h2>
+      <h2>${title}</h2>
       <label class="field">標題
-        <input name="title" maxlength="200" required placeholder="要做什麼呢？" value="${esc(ev ? (ev.title === '（無標題）' ? '' : ev.title) : '')}" autocomplete="off">
+        <input name="title" maxlength="200" required placeholder="要做什麼呢？" value="${esc(src ? (src.title === '（無標題）' ? '' : src.title) : '')}" autocomplete="off">
       </label>
+      ${isSeries ? `<fieldset class="cats scope"><legend>這是重複行程，要修改哪些？</legend>
+        <label class="cat-chip"><input type="radio" name="scope" value="one" checked><span>只改這一次</span></label>
+        <label class="cat-chip"><input type="radio" name="scope" value="all"><span>全部一起改</span></label>
+      </fieldset>` : ''}
       <label class="switch-row">全天<input type="checkbox" class="switch" name="allDay" ${allDay ? 'checked' : ''}></label>
       <div class="field">開始
         <div class="field-row ${allDay ? 'all-day' : ''}">
@@ -725,6 +1105,14 @@ function openEditor(ev, preset = {}) {
           <input type="time" name="et" value="${hm(end)}" aria-label="結束時間" step="300" ${allDay ? 'hidden' : ''}>
         </div>
       </div>
+      ${isSeries ? '' : `<div class="field-row two">
+        <label class="field">重複<select name="repeat">${repeatOptions(start, '')}</select></label>
+        <label class="field" id="until-field" hidden>重複到（可不填）<input type="date" name="until" aria-label="重複到哪一天"></label>
+      </div>`}
+      <div class="field">提醒
+        <div class="remind-list" id="remind-list">${rems0.map((v, i) => remindRowHTML(allDay, v, i > 0)).join('')}</div>
+        <button type="button" class="link-btn add-remind" data-action="add-remind" ${rems0.length >= 3 || !/^\d+$/.test(rems0[0]) ? 'hidden' : ''}>＋再加一個提醒</button>
+      </div>
       <fieldset class="cats"><legend>顏色</legend>
         <label class="cat-chip" style="color:${calStyle.fg}"><input type="radio" name="cat" value="" ${color0 === '' ? 'checked' : ''}><span style="background:${calStyle.bg}">日曆預設</span></label>
         ${COLOR_ORDER.map((id) => `<label class="cat-chip" style="color:${COLORS[id].fg}"><input type="radio" name="cat" value="${id}" ${id === color0 ? 'checked' : ''}><span style="background:${COLORS[id].bg}">${esc(colorLabel(id))}</span></label>`).join('')}
@@ -732,26 +1120,55 @@ function openEditor(ev, preset = {}) {
       ${isNew && writableCals.length > 1 ? `<label class="field">放在哪個日曆
         <select name="cal">${writableCals.map((c) => `<option value="${esc(c.id)}" ${defCal && c.id === defCal.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
       </label>` : ''}
-      <label class="field">地點<input name="location" maxlength="300" value="${esc(ev ? ev.location : '')}" autocomplete="off"></label>
+      <label class="field">地點<input name="location" maxlength="300" value="${esc(src ? src.location : '')}" autocomplete="off"></label>
       <label class="field">備註<textarea name="description" rows="3" maxlength="4000">${esc(desc0)}</textarea></label>
-      ${ev && ev.recurring ? '<div class="note">這是重複行程中的「其中一次」，修改只會影響這一次。</div>' : ''}
+      <p class="muted" style="font-size:12px;margin:0">提醒會由手機上的 Google 日曆 App 跳通知。</p>
       <p class="form-error" role="alert" id="editor-error"></p>
       <div class="sheet-actions">
         <button type="button" class="btn ghost" data-action="close-sheet">取消</button>
         <button type="submit" class="btn primary">儲存</button>
       </div>
-    </form>`, isNew ? '新增行程' : '編輯行程');
+    </form>`, title);
 
   const f = sheet.querySelector('#editor');
   const el = (n) => f.elements.namedItem(n);
-  if (isNew) setTimeout(() => el('title').focus(), 250);
+  if (isNew && !isCopy) setTimeout(() => el('title').focus(), 250);
 
-  // 全天切換
+  // 全天切換（提醒選項也跟著換）
   el('allDay').addEventListener('change', () => {
     const on = el('allDay').checked;
     for (const n of ['st', 'et']) el(n).hidden = on;
-    f.querySelectorAll('.field-row').forEach((r) => r.classList.toggle('all-day', on));
+    f.querySelectorAll('.field-row:not(.two)').forEach((r) => r.classList.toggle('all-day', on));
+    const rows = sheet.querySelectorAll('select[name=remind]');
+    rows.forEach((sel, i) => { if (i > 0) sel.closest('.remind-row').remove(); });
+    const cur = rows[0].value;
+    rows[0].innerHTML = reminderOptions(on, cur === '' || cur === 'none' ? cur : '');
+    syncRemindAdd(sheet);
   });
+  // 多個提醒：加一個、移除、第一個改成「預設／不提醒」時把其他的拿掉
+  sheet.addEventListener('click', (e) => {
+    const a = e.target.closest('[data-action=add-remind], [data-action=del-remind]');
+    if (!a) return;
+    e.stopPropagation();
+    if (a.dataset.action === 'del-remind') a.closest('.remind-row').remove();
+    else {
+      const on = el('allDay').checked;
+      const used = new Set([...sheet.querySelectorAll('select[name=remind]')].map((x) => x.value));
+      const pick = ((on ? REMIND_ALLDAY : REMIND_TIMED).map(([v]) => String(v)).filter((v) => Number(v) >= 0 && !used.has(v)).reverse()[0]) || '60';
+      sheet.querySelector('#remind-list').insertAdjacentHTML('beforeend', remindRowHTML(on, pick, true));
+    }
+    syncRemindAdd(sheet);
+  });
+  sheet.addEventListener('change', (e) => {
+    if (e.target.name !== 'remind') return;
+    const rows = sheet.querySelectorAll('select[name=remind]');
+    if (e.target === rows[0] && !/^\d+$/.test(rows[0].value)) rows.forEach((x, i) => { if (i > 0) x.closest('.remind-row').remove(); });
+    syncRemindAdd(sheet);
+  });
+  if (el('repeat')) {
+    el('repeat').addEventListener('change', () => { sheet.querySelector('#until-field').hidden = !el('repeat').value; });
+    el('sd').addEventListener('change', () => { el('repeat').innerHTML = repeatOptions(parseYmd(el('sd').value), el('repeat').value); });
+  }
   // 改開始時間時，結束時間跟著平移（保持原本長度）
   let prevStart = el('allDay').checked ? parseYmd(el('sd').value) : combine(el('sd').value, el('st').value);
   const shiftEnd = () => {
@@ -771,28 +1188,54 @@ function openEditor(ev, preset = {}) {
     e.preventDefault();
     const err = sheet.querySelector('#editor-error');
     err.textContent = '';
-    const title = el('title').value.trim();
-    if (!title) { err.textContent = '請輸入標題'; el('title').focus(); return; }
+    const title2 = el('title').value.trim();
+    if (!title2) { err.textContent = '請輸入標題'; el('title').focus(); return; }
     const isAllDay = el('allDay').checked;
+    const scopeAll = isSeries && (f.querySelector('input[name=scope]:checked') || {}).value === 'all';
     const color = (f.querySelector('input[name=cat]:checked') || {}).value || '';
-    const body = { summary: title, location: el('location').value.trim() };
+    const body = { summary: title2, location: el('location').value.trim() };
+    let ns, ne; // 新的開始、結束（全天的話是第一天、最後一天）
     if (isAllDay) {
-      const sd = parseYmd(el('sd').value), ed = parseYmd(el('ed').value);
-      if (isNaN(sd) || isNaN(ed)) { err.textContent = '日期格式不正確'; return; }
-      if (ed < sd) { err.textContent = '結束日期不能早於開始日期'; return; }
-      body.start = { date: ymd(sd), dateTime: null, timeZone: null };
-      body.end = { date: ymd(addDays(ed, 1)), dateTime: null, timeZone: null };
+      ns = parseYmd(el('sd').value); ne = parseYmd(el('ed').value);
+      if (isNaN(ns) || isNaN(ne)) { err.textContent = '日期格式不正確'; return; }
+      if (ne < ns) { err.textContent = '結束日期不能早於開始日期'; return; }
+      body.start = { date: ymd(ns), dateTime: null, timeZone: null };
+      body.end = { date: ymd(addDays(ne, 1)), dateTime: null, timeZone: null };
     } else {
-      const s = combine(el('sd').value, el('st').value), en = combine(el('ed').value, el('et').value);
-      if (isNaN(s) || isNaN(en)) { err.textContent = '日期或時間格式不正確'; return; }
-      if (en < s) { err.textContent = '結束時間不能早於開始時間'; return; }
+      ns = combine(el('sd').value, el('st').value); ne = combine(el('ed').value, el('et').value);
+      if (isNaN(ns) || isNaN(ne)) { err.textContent = '日期或時間格式不正確'; return; }
+      if (ne < ns) { err.textContent = '結束時間不能早於開始時間'; return; }
       const tz = timeZone();
-      body.start = { dateTime: toRFC3339(s), timeZone: tz, date: null };
-      body.end = { dateTime: toRFC3339(en), timeZone: tz, date: null };
+      body.start = { dateTime: toRFC3339(ns), timeZone: tz, date: null };
+      body.end = { dateTime: toRFC3339(ne), timeZone: tz, date: null };
     }
     if (isNew ? color : color !== color0) body.colorId = color || null; // null = 改回日曆預設色
     const desc = el('description').value;
     if (isNew ? desc.trim() : desc !== desc0) body.description = desc;
+    const remVals = [...sheet.querySelectorAll('select[name=remind]')].map((x) => x.value);
+    const mins = [...new Set(remVals.filter((v) => /^\d+$/.test(v)).map(Number))].sort((a, b) => a - b).slice(0, 5);
+    const remKey = mins.length ? mins.join(',') : remVals[0] === 'none' ? 'none' : '';
+    const remKey0 = /^\d+$/.test(rems0[0]) ? rems0.map(Number).sort((a, b) => a - b).join(',') : rems0[0];
+    if (remKey !== remKey0) {
+      body.reminders = mins.length ? { useDefault: false, overrides: mins.map((m) => ({ method: 'popup', minutes: m })) }
+        : remKey === 'none' ? { useDefault: false, overrides: [] } : { useDefault: true };
+    }
+    const rrule = el('repeat') ? buildRRule(el('repeat').value, el('until') && el('until').value, isAllDay, startOfDay(ns)) : null;
+    if (rrule) body.recurrence = rrule;
+
+    // 「全部一起改」：日期時間改成「平移多少」，套到母行程上
+    let shift = null;
+    if (scopeAll) {
+      delete body.start; delete body.end;
+      if (isAllDay !== ev.allDay) { err.textContent = '一起改全部時，不能切換「全天」，請改成只改這一次'; return; }
+      if (isAllDay) {
+        const sd = dayDiff(firstDayOf(ev), ns), edd = dayDiff(lastDayOf(ev), ne);
+        if (sd || edd) shift = { startDays: sd, endDays: edd };
+      } else {
+        const sm = ns - ev.start, em = ne - ev.end;
+        if (sm || em) shift = { startMs: sm, endMs: em };
+      }
+    }
 
     const btn = f.querySelector('button[type=submit]');
     btn.disabled = true;
@@ -804,19 +1247,23 @@ function openEditor(ev, preset = {}) {
         // 新增時不送 null 欄位
         body.start = Object.fromEntries(Object.entries(body.start).filter(([, v]) => v !== null));
         body.end = Object.fromEntries(Object.entries(body.end).filter(([, v]) => v !== null));
+        if (isCopy && src.sticker) body.extendedProperties = { shared: { leafcalSticker: src.sticker } };
         saved = await createEvent(calId, body);
         const cal = calById(calId);
         if (cal && !cal.visible) await setCalendarVisible(calId, true);
+      } else if (scopeAll) {
+        saved = await updateSeries(ev, body, shift);
       } else {
         saved = await updateEvent(ev, body);
       }
       closeSheet();
-      if (saved) {
+      if (preset.onSaved) await preset.onSaved(saved);
+      if (saved && !scopeAll) {
         ui.selected = firstDayOf(saved);
         ui.cursor = ui.selected;
       }
       update();
-      toast(isNew ? '已新增，Google 日曆也同步了 (•̀ᴗ•́)و' : '已儲存變更');
+      toast(preset.heading ? '排進行事曆了 (•̀ᴗ•́)و' : isCopy ? '已複製一份 (⁠≧⁠▽⁠≦⁠)' : isNew ? (rrule ? '已新增重複行程 (•̀ᴗ•́)و' : '已新增，Google 日曆也同步了 (•̀ᴗ•́)و') : scopeAll ? '整串重複行程都改好了' : '已儲存變更');
     } catch (e2) {
       err.textContent = actionErrorText(e2);
       btn.disabled = false;
@@ -871,6 +1318,57 @@ async function addSticker(btn) {
   }
 }
 
+// ---------- 搜尋 ----------
+function searchResultsHTML(list, q, loading) {
+  if (!q.trim()) return '<p class="muted" style="text-align:center">輸入標題、地點或備註裡的字就能找 (⁠◍⁠•⁠ᴗ⁠•⁠◍⁠)</p>';
+  if (!list.length) return `<p class="muted" style="text-align:center">${loading ? '搜尋中…' : '找不到符合的行程'}</p>`;
+  const today = startOfDay(new Date());
+  // 未來的在前面（由近到遠），過去的放後面（由近到遠）
+  const future = list.filter((e) => lastDayOf(e) >= today);
+  const past = list.filter((e) => lastDayOf(e) < today).reverse();
+  const row = (ev) => {
+    const st = evStyle(ev);
+    return `<button class="ev-row ${lastDayOf(ev) < today ? 'is-past' : ''}" data-action="search-hit" data-key="${esc(ev.key)}" data-date="${ymd(firstDayOf(ev))}" style="background:${st.bg};color:${st.fg}">
+      <span class="ev-time">${esc(firstDayOf(ev).getFullYear() !== today.getFullYear() ? firstDayOf(ev).getFullYear() + '/' + md(firstDayOf(ev)) : md(firstDayOf(ev)))}<br><small>${esc(ev.allDay ? '全天' : hm(ev.start))}</small></span>
+      <span class="ev-title">${esc(ev.sticker ? ev.sticker + ' 貼圖' : ev.title)}${ev.location ? `<small class="ev-sub">${esc(ev.location)}</small>` : ''}</span>${I.arrow}</button>`;
+  };
+  let html = `<p class="muted" style="margin:0;font-size:13px">找到 ${list.length} 件${loading ? '，還在找更早／更晚的…' : ''}</p>`;
+  if (future.length) html += `<h3 class="sr-head">接下來</h3>${future.slice(0, 100).map(row).join('')}`;
+  if (past.length) html += `<h3 class="sr-head">以前</h3>${past.slice(0, 100).map(row).join('')}`;
+  return html;
+}
+
+let searchSeq = 0;
+function openSearch() {
+  const sheet = openSheet(`<div class="sheet-body search-sheet">
+    <h2>搜尋行程</h2>
+    <label class="field"><span class="sr-only">關鍵字</span>
+      <input id="search-q" type="search" enterkeyhint="search" placeholder="例如：牙醫、台中、生日" autocomplete="off" value="${esc(ui.searchQ || '')}">
+    </label>
+    <div id="search-results" class="search-results" aria-live="polite"></div>
+  </div>`, '搜尋行程');
+  const input = sheet.querySelector('#search-q');
+  const box = sheet.querySelector('#search-results');
+  let timer;
+  const run = (remote) => {
+    const q = input.value;
+    ui.searchQ = q;
+    const my = ++searchSeq;
+    box.innerHTML = searchResultsHTML(searchLocal(q), q, remote && store.mode === 'google' && q.trim());
+    if (!remote || store.mode !== 'google' || !q.trim()) return;
+    searchRemote(q).then((list) => {
+      if (my === searchSeq && box.isConnected) box.innerHTML = searchResultsHTML(list, q, false);
+    }).catch((e) => {
+      if (my === searchSeq && box.isConnected) box.innerHTML = searchResultsHTML(searchLocal(q), q, false);
+      if (e && e.name === 'AuthError') onAuthExpired();
+    });
+  };
+  input.addEventListener('input', () => { run(false); clearTimeout(timer); timer = setTimeout(() => run(true), 600); });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); run(true); input.blur(); } });
+  run(!!(ui.searchQ && ui.searchQ.trim()));
+  setTimeout(() => input.focus(), 200);
+}
+
 // ---------- 切換月份與日曆 ----------
 function openSwitcher() {
   let year = ui.cursor.getFullYear();
@@ -916,7 +1414,7 @@ function onAuthExpired() {
 }
 
 function move(dir) {
-  if (ui.view === 'month') {
+  if (ui.view === 'month' || ui.view === 'list') {
     ui.cursor = addMonths(ui.cursor, dir);
     const today = new Date();
     ui.selected = sameDay(startOfMonth(today), ui.cursor) ? startOfDay(today) : ui.cursor;
@@ -959,6 +1457,7 @@ document.addEventListener('click', async (e) => {
     case 'tab':
       ui.tab = t.dataset.tab;
       if (ui.tab === 'activity') markChangesSeen();
+      if (ui.tab === 'memo') loadMemos();
       window.scrollTo(0, 0);
       return update();
     case 'new': {
@@ -1013,7 +1512,55 @@ document.addEventListener('click', async (e) => {
       if (store.authExpired) onAuthExpired();
       else toast(store.netError ? '同步失敗：' + store.netError : '已同步到最新');
       return;
-    case 'search': return toast('搜尋功能會在第二版加入喔');
+    case 'search': return openSearch();
+    case 'pin-event': {
+      const ev = store.events.get(t.dataset.key);
+      if (!ev) return;
+      t.disabled = true;
+      try { await setPinned(ev, !ev.pinned); toast(ev.pinned ? '取消釘選' : '釘選了，會排在當天最上面 📌'); refreshDetail(ev.key); }
+      catch (err) { t.disabled = false; handleActionError(err); }
+      return;
+    }
+    case 'comment-add': return addCommentFrom(t);
+    case 'comment-del': {
+      const ev = findAny(t.dataset.key);
+      if (!ev) return;
+      if (!t.classList.contains('armed')) { t.classList.add('armed'); t.textContent = '確定刪除？'; return; }
+      t.disabled = true;
+      try { await deleteComment(ev, t.dataset.ckey); refreshDetail(ev.key); } catch (err) { handleActionError(err); }
+      return;
+    }
+    case 'memo-new': return openMemoEditor(null);
+    case 'memo-edit': { const m = memoByKey(t.dataset.key); if (m) openMemoEditor(m); return; }
+    case 'memo-schedule': { const m = memoByKey(t.dataset.key); if (m) scheduleMemo(m); return; }
+    case 'memo-pin': {
+      const m = memoByKey(t.dataset.key);
+      if (!m) return;
+      t.disabled = true;
+      try { await setPinned(m, !m.pinned); refreshDetail(m.key); } catch (err) { t.disabled = false; handleActionError(err); }
+      return;
+    }
+    case 'memo-delete': {
+      const m = memoByKey(t.dataset.key);
+      if (!m) return;
+      if (!t.classList.contains('armed')) { t.classList.add('armed'); t.textContent = '再點一次確認'; return; }
+      t.disabled = true;
+      try { await deleteMemo(m); closeSheet(); toast('已刪除備忘錄'); } catch (err) { t.disabled = false; handleActionError(err); }
+      return;
+    }
+    case 'copy-event': {
+      const ev = store.events.get(t.dataset.key);
+      if (ev) openEditor(null, { copyFrom: ev });
+      return;
+    }
+    case 'search-hit': {
+      const d = parseYmd(t.dataset.date);
+      ui.tab = 'calendar';
+      ui.selected = d; ui.cursor = d;
+      closeSheet();
+      update();
+      return openEvent(t.dataset.key);
+    }
     case 'sticker-picker': return openStickerPicker(t.dataset.date);
     case 'add-sticker': return addSticker(t);
     case 'save-colors': {
@@ -1042,7 +1589,23 @@ document.addEventListener('click', async (e) => {
 
 document.addEventListener('change', (e) => {
   const t = e.target;
-  if (t.dataset && t.dataset.action === 'toggle-cal') setCalendarVisible(t.dataset.cal, t.checked);
+  if (!t.dataset) return;
+  if (t.dataset.action === 'toggle-cal') setCalendarVisible(t.dataset.cal, t.checked);
+  if (t.dataset.action === 'week-start') { setWeekStart(t.checked ? 1 : 0); toast(t.checked ? '一週從星期一開始' : '一週從星期日開始'); }
+  if (t.dataset.action === 'toggle-holidays') setHolidaysEnabled(t.checked);
+  if (t.dataset.action === 'memo-check') toggleMemoItem(t);
+});
+
+document.addEventListener('submit', (e) => {
+  if (e.target.id === 'memo-quick') { e.preventDefault(); quickMemo(document.getElementById('memo-quick-input')); }
+});
+// 留言輸入框按 Enter 就送出
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.isComposing && e.target.classList && e.target.classList.contains('comment-input')) {
+    e.preventDefault();
+    const btn = e.target.closest('.comment-new').querySelector('[data-action=comment-add]');
+    if (btn) addCommentFrom(btn);
+  }
 });
 
 // 左右滑動換頁（手機）

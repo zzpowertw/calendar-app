@@ -33,15 +33,27 @@ const backend = () => (store.mode === 'demo' ? demo : api);
 // ---------- 行程資料整理 ----------
 
 function slim(g) {
-  const { id, summary, start, end, colorId, location, description, updated, htmlLink, recurringEventId, status } = g;
-  const sticker = g.extendedProperties && g.extendedProperties.shared && g.extendedProperties.shared.leafcalSticker;
+  const { id, summary, start, end, colorId, location, description, updated, htmlLink, recurringEventId, status, reminders } = g;
+  const shared = g.extendedProperties && g.extendedProperties.shared;
   const out = { id, summary, start, end, colorId, location, description, updated, htmlLink, recurringEventId, status };
-  if (sticker) out.extendedProperties = { shared: { leafcalSticker: sticker } };
+  if (reminders) out.reminders = reminders;
+  if (shared && Object.keys(shared).length) out.extendedProperties = { shared: { ...shared } };
   return out;
+}
+
+// 行程留言：存在 extendedProperties.shared 的 lc_xxx 欄位（共用日曆的人都看得到）
+function parseComments(shared) {
+  const out = [];
+  for (const [k, v] of Object.entries(shared || {})) {
+    if (!/^lc_/.test(k)) continue;
+    try { const o = JSON.parse(v); out.push({ key: k, name: String(o.n || ''), text: String(o.t || ''), at: Number(o.a) || 0 }); } catch { /* 格式不對就略過 */ }
+  }
+  return out.sort((a, b) => (a.at - b.at) || (a.key < b.key ? -1 : 1));
 }
 
 function normalize(calId, g) {
   if (!g || !g.id || !g.start) return null;
+  const shared = (g.extendedProperties && g.extendedProperties.shared) || {};
   const allDay = !!g.start.date;
   let start, end;
   if (allDay) {
@@ -67,6 +79,16 @@ function normalize(calId, g) {
     updated: g.updated || '',
     htmlLink: g.htmlLink || '',
     recurring: !!g.recurringEventId,
+    recurringEventId: g.recurringEventId || null,
+    // 提醒：null＝用日曆預設；[]＝不提醒；[分鐘, ...]＝自訂
+    reminders: !g.reminders || g.reminders.useDefault ? null
+      : (g.reminders.overrides || []).map((r) => Number(r.minutes)).filter((n) => n >= 0).sort((a, b) => a - b),
+    // 使用者自己訂閱的「節日」日曆：當成假日顯示，不畫成行程
+    holiday: /#holiday@/.test(calId),
+    pinned: shared.leafcalPin === '1',
+    // 備忘錄：放在 2000/1/1 的全天活動＋leafcalMemo 標記，不顯示在行事曆上
+    memo: shared.leafcalMemo === '1',
+    comments: parseComments(shared),
     // 貼圖：一個全天行程，extendedProperties 裡標記 leafcalSticker（存在 Google，所以會跨裝置同步）
     sticker: (g.extendedProperties && g.extendedProperties.shared && g.extendedProperties.shared.leafcalSticker) || null,
     g: slim(g),
@@ -100,6 +122,7 @@ function persist() {
       changes: store.changes,
       unseen: store.unseen,
       events: Array.from(store.events.values(), (e) => [e.calId, e.g]),
+      memos: (store.memos || []).map((m) => [m.calId, m.g]),
     };
     try {
       localStorage.setItem(CACHE_KEY, JSON.stringify(data));
@@ -121,6 +144,7 @@ export function loadCache() {
     store.unseen = Number(data.unseen) || 0;
     store.events.clear();
     for (const [calId, g] of data.events || []) upsert(calId, g);
+    store.memos = (data.memos || []).map(([calId, g]) => normalize(calId, g)).filter(Boolean);
     return store.calendars.length > 0;
   } catch {
     return false;
@@ -134,6 +158,8 @@ export function clearAll() {
   store.lastSyncAt = null;
   store.changes = [];
   store.unseen = 0;
+  store.memos = [];
+  store.memosLoaded = false;
   store.authExpired = false;
   store.netError = null;
   LS.del(CACHE_KEY);
@@ -229,11 +255,12 @@ async function incrementalSync(cal) {
     const key = cal.id + '|' + g.id;
     const old = store.events.get(key);
     if (g.status === 'cancelled') {
-      if (old) { store.events.delete(key); logChange('delete', old.title); }
+      if (old) { store.events.delete(key); if (old.memo) memoDirty = true; else logChange('delete', old.title); }
       continue;
     }
     const ev = upsert(cal.id, g);
     if (!ev) continue;
+    if (ev.memo) { memoDirty = true; continue; }
     if (!old) logChange('new', ev.title, ev.updated);
     else if (old.updated !== ev.updated) logChange('edit', ev.title, ev.updated);
   }
@@ -283,6 +310,8 @@ export function syncAll({ force = false, calendars = false } = {}) {
       if (failed) throw failed.reason;
       store.lastSyncAt = new Date().toISOString();
       store.authExpired = false;
+      loadHolidays();
+      if (memoDirty || calendars) loadMemos();
       store.netError = null;
     } catch (e) {
       handleError(e);
@@ -325,7 +354,7 @@ export function eventsBetween(a, b) {
   const vis = new Set(visibleCalendars().map((c) => c.id));
   const out = [];
   for (const ev of store.events.values()) {
-    if (!vis.has(ev.calId)) continue;
+    if (!vis.has(ev.calId) || ev.memo) continue;
     const end = ev.end > ev.start ? ev.end : new Date(ev.start.getTime() + 1);
     if (ev.start < b && end > a) out.push(ev);
   }
@@ -343,8 +372,21 @@ export function markChangesSeen() {
 
 // ---------- 新增 / 修改 / 刪除 ----------
 
+// 重複行程：Google 回傳的是「母行程」，畫面要顯示的是展開後的每一次，所以存完重新同步一次
+async function resyncCalendar(calId) {
+  const cal = calById(calId);
+  if (!cal) return;
+  try { await syncCalendar(cal, false); } catch (e) { handleError(e); }
+  persist();
+  emit();
+}
+
 export async function createEvent(calId, body) {
   const g = await backend().insertEvent(calId, body);
+  if (g && g.recurrence && g.recurrence.length) {
+    await resyncCalendar(calId);
+    return normalize(calId, g);
+  }
   const ev = upsert(calId, g);
   persist();
   emit();
@@ -353,10 +395,38 @@ export async function createEvent(calId, body) {
 
 export async function updateEvent(ev, body) {
   const g = await backend().patchEvent(ev.calId, ev.id, body);
+  if (g && g.recurrence && g.recurrence.length) {
+    store.events.delete(ev.key);
+    await resyncCalendar(ev.calId);
+    return normalize(ev.calId, g);
+  }
   const nev = upsert(ev.calId, g);
   persist();
   emit();
   return nev;
+}
+
+/**
+ * 改重複行程的「全部」：改母行程，再重新同步。
+ * shift：開始／結束要各自平移多少。有時間的行程用 { startMs, endMs }，全天的用 { startDays, endDays }。
+ */
+export async function updateSeries(ev, body, shift) {
+  if (!ev.recurringEventId) return updateEvent(ev, body);
+  const b = { ...body };
+  if (shift) {
+    const m = await backend().getEvent(ev.calId, ev.recurringEventId);
+    const mv = (t, ms, days) => {
+      if (t.date) return { date: ymdLocal(addDays(parseYmd(t.date), days || 0)) };
+      const o = { dateTime: toRFC3339(new Date(new Date(t.dateTime).getTime() + (ms || 0))) };
+      if (t.timeZone) o.timeZone = t.timeZone;
+      return o;
+    };
+    b.start = mv(m.start, shift.startMs, shift.startDays);
+    b.end = mv(m.end, shift.endMs, shift.endDays);
+  }
+  await backend().patchEvent(ev.calId, ev.recurringEventId, b);
+  await resyncCalendar(ev.calId);
+  return store.events.get(ev.key) || ev;
 }
 
 export async function deleteEvent(ev) {
@@ -366,8 +436,226 @@ export async function deleteEvent(ev) {
   emit();
 }
 
+/** 刪除整串重複行程 */
+export async function deleteSeries(ev) {
+  if (!ev.recurringEventId) return deleteEvent(ev);
+  await backend().deleteEvent(ev.calId, ev.recurringEventId);
+  for (const [k, e] of store.events) if (e.calId === ev.calId && e.recurringEventId === ev.recurringEventId) store.events.delete(k);
+  persist();
+  emit();
+}
+
+// ---------- 搜尋 ----------
+
+const norm = (s) => String(s || '').toLowerCase();
+/** 先搜手機裡已同步的行程（很快），回傳依日期排序 */
+export function searchLocal(q) {
+  const k = norm(q).trim();
+  if (!k) return [];
+  const vis = new Set(visibleCalendars().map((c) => c.id));
+  const out = [];
+  for (const ev of store.events.values()) {
+    if (!vis.has(ev.calId) || ev.holiday || ev.memo) continue;
+    if (norm(ev.title).includes(k) || norm(ev.location).includes(k) || norm(ev.description).includes(k) || (ev.sticker && ev.sticker.includes(q.trim()))) out.push(ev);
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
+/** 再請 Google 搜尋更久以前／以後的行程（前後 5 年），結果併進快取 */
+export async function searchRemote(q) {
+  const k = String(q || '').trim();
+  if (!k || store.mode !== 'google') return searchLocal(k);
+  const now = new Date();
+  const timeMin = toRFC3339(addMonths(startOfMonth(now), -60));
+  const timeMax = toRFC3339(addMonths(startOfMonth(now), 60));
+  await Promise.all(visibleCalendars().filter((c) => !/#holiday@/.test(c.id)).map(async (cal) => {
+    const { items } = await api.listEvents(cal.id, { q: k, timeMin, timeMax });
+    for (const g of items) if (g.status !== 'cancelled') upsert(cal.id, g);
+  }));
+  persist();
+  emit();
+  return searchLocal(k);
+}
+
+// ---------- 國定假日（讀 Google 公開的台灣節日日曆） ----------
+
+const HOLIDAY_CAL = 'zh-tw.taiwan#holiday@group.v.calendar.google.com';
+const HOLIDAY_KEY = 'leafcal.holidays.v1';
+const HOLIDAY_ON_KEY = 'leafcal.showHolidays';
+store.holidays = {}; // 'YYYY-MM-DD' → [{ name, off }]
+
+export const holidaysEnabled = () => LS.get(HOLIDAY_ON_KEY) !== '0';
+export function setHolidaysEnabled(on) {
+  LS.set(HOLIDAY_ON_KEY, on ? '1' : '0');
+  if (on) loadHolidays(true);
+  emit();
+}
+
+// 放假的日子顯示紅字；紀念日、補班只顯示名稱
+export function holidayIsOff(name, desc) {
+  if (/補班|上班/.test(name)) return false;
+  if (/public holiday|國定假日|公眾假期/i.test(desc || '')) return true;
+  return /放假|補假|元旦|除夕|春節|和平紀念|兒童節|清明|勞動節|端午|中秋|國慶|行憲|光復/.test(name);
+}
+
+function setHolidays(items) {
+  const map = {};
+  for (const g of items) {
+    if (!g || g.status === 'cancelled' || !g.start || !g.start.date) continue;
+    const name = (g.summary || '').trim();
+    if (!name) continue;
+    const s = parseYmd(g.start.date);
+    const e = g.end && g.end.date ? parseYmd(g.end.date) : addDays(s, 1);
+    for (let d = s; d < e; d = addDays(d, 1)) {
+      const k = ymdLocal(d);
+      (map[k] = map[k] || []).push({ name, off: holidayIsOff(name, g.description) });
+    }
+  }
+  store.holidays = map;
+}
+const ymdLocal = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+let holidayLoading = false;
+export async function loadHolidays(force = false) {
+  if (!store.mode || holidayLoading || !holidaysEnabled()) return;
+  let cached = null;
+  try { cached = JSON.parse(LS.get(HOLIDAY_KEY) || 'null'); } catch { /* ignore */ }
+  if (cached && cached.mode === store.mode && Array.isArray(cached.items)) {
+    setHolidays(cached.items);
+    if (!force && Date.now() - cached.at < 3 * 864e5) { emit(); return; }
+  }
+  holidayLoading = true;
+  try {
+    const now = new Date();
+    const { items } = await backend().listEvents(HOLIDAY_CAL, {
+      timeMin: toRFC3339(new Date(now.getFullYear() - 1, 0, 1)),
+      timeMax: toRFC3339(new Date(now.getFullYear() + 2, 0, 1)),
+    });
+    const slimItems = items.map((g) => ({ summary: g.summary, description: g.description, start: g.start, end: g.end, status: g.status }));
+    setHolidays(slimItems);
+    try { LS.set(HOLIDAY_KEY, JSON.stringify({ at: Date.now(), mode: store.mode, items: slimItems })); } catch { /* ignore */ }
+  } catch (e) {
+    console.warn('讀取國定假日失敗', e);
+  } finally {
+    holidayLoading = false;
+    emit();
+  }
+}
+
+/** 某一天的節日（Google 台灣節日日曆＋使用者自己訂閱的節日日曆） */
+export function holidaysOn(day) {
+  if (!holidaysEnabled()) return [];
+  const out = [...(store.holidays[ymdLocal(day)] || [])];
+  for (const ev of eventsOnDay(day)) {
+    if (ev.holiday && !out.some((h) => h.name === ev.title)) out.push({ name: ev.title, off: holidayIsOff(ev.title, ev.description) });
+  }
+  return out;
+}
+
 export function setMode(mode) {
   store.mode = mode;
   if (mode !== 'google') return;
   loadCache();
 }
+
+// ---------- 行程的共用欄位（釘選、留言） ----------
+
+/** 讀最新的完整行程，改 extendedProperties.shared 後整筆寫回（changes 裡值為 null 代表刪除） */
+export async function setSharedProps(ev, changes) {
+  const full = await backend().getEvent(ev.calId, ev.id);
+  const shared = { ...((full.extendedProperties && full.extendedProperties.shared) || {}) };
+  for (const [k, v] of Object.entries(changes)) { if (v === null) delete shared[k]; else shared[k] = String(v); }
+  full.extendedProperties = { ...(full.extendedProperties || {}), shared };
+  const g = await backend().putEvent(ev.calId, ev.id, full);
+  const nev = upsert(ev.calId, g);
+  if (nev && nev.memo) replaceMemo(nev);
+  persist();
+  emit();
+  return nev;
+}
+
+export function addComment(ev, name, text) {
+  const t = String(text || '').trim().slice(0, 280);
+  if (!t) return Promise.resolve(ev);
+  const key = 'lc_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  return setSharedProps(ev, { [key]: JSON.stringify({ n: String(name || '').slice(0, 20), t, a: Date.now() }) });
+}
+export const deleteComment = (ev, key) => setSharedProps(ev, { [key]: null });
+export const setPinned = (ev, on) => setSharedProps(ev, { leafcalPin: on ? '1' : null });
+
+// ---------- 備忘錄 ----------
+// 每則備忘錄＝Google 日曆裡一個 2000/1/1 的全天活動（不佔忙碌時間），
+// summary＝標題、description＝內容（「☐ 項目」「☑ 項目」是勾選清單），所以在 Google 日曆裡也看得懂。
+
+export const MEMO_DATE = '2000-01-01';
+store.memos = [];
+store.memosLoaded = false;
+let memoDirty = false;
+
+function replaceMemo(m) {
+  const i = store.memos.findIndex((x) => x.key === m.key);
+  if (i >= 0) store.memos[i] = m; else store.memos.unshift(m);
+}
+const sortMemos = () => store.memos.sort((a, b) => (b.pinned - a.pinned) || (a.updated < b.updated ? 1 : -1));
+
+let memoPromise = null;
+export function loadMemos() {
+  if (!store.mode) return Promise.resolve();
+  if (memoPromise) return memoPromise;
+  memoDirty = false;
+  memoPromise = (async () => {
+    try {
+      const cals = visibleCalendars().filter((c) => !/#holiday@|#contacts@/.test(c.id));
+      const lists = await Promise.all(cals.map(async (cal) => {
+        const { items } = await backend().listEvents(cal.id, { sharedExtendedProperty: 'leafcalMemo=1' });
+        return items.filter((g) => g.status !== 'cancelled').map((g) => normalize(cal.id, g)).filter(Boolean);
+      }));
+      store.memos = lists.flat();
+      sortMemos();
+      store.memosLoaded = true;
+      persist();
+    } catch (e) {
+      handleError(e);
+    } finally {
+      memoPromise = null;
+      emit();
+    }
+  })();
+  return memoPromise;
+}
+
+export async function createMemo(calId, title, description) {
+  const g = await backend().insertEvent(calId, {
+    summary: title,
+    description,
+    start: { date: MEMO_DATE },
+    end: { date: '2000-01-02' },
+    transparency: 'transparent',
+    reminders: { useDefault: false, overrides: [] },
+    extendedProperties: { shared: { leafcalMemo: '1' } },
+  });
+  const m = normalize(calId, g);
+  if (m) { replaceMemo(m); sortMemos(); }
+  persist();
+  emit();
+  return m;
+}
+
+export async function updateMemo(m, fields) {
+  const g = await backend().patchEvent(m.calId, m.id, fields);
+  const nm = normalize(m.calId, g);
+  if (nm) { replaceMemo(nm); sortMemos(); }
+  persist();
+  emit();
+  return nm;
+}
+
+export async function deleteMemo(m) {
+  await backend().deleteEvent(m.calId, m.id);
+  store.memos = store.memos.filter((x) => x.key !== m.key);
+  store.events.delete(m.key);
+  persist();
+  emit();
+}
+
+export const memoByKey = (k) => store.memos.find((m) => m.key === k);

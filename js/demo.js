@@ -30,10 +30,12 @@ function seed() {
     mk('demo-primary', '郊山健行', day(-3), day(-2), '10'),
     mk('demo-primary', '尾牙', at(16, 18), at(16, 21), '6'),
     mk('demo-primary', '週會', at(1, 9, 30), at(1, 10, 30), '9'),
-    mk('demo-primary', '牙醫回診', at(1, 10), at(1, 11), '4'),
+    mk('demo-primary', '牙醫回診', at(1, 10), at(1, 11), '4', { extendedProperties: { shared: { leafcalPin: '1', lc_demo1: JSON.stringify({ n: '小安', t: '記得帶健保卡喔！' }) } } }),
     mk('demo-primary', '和客戶吃飯', at(3, 12), at(3, 13, 30), null),
     mk('demo-family', '🎂', day(8), day(9), null, { transparency: 'transparent', extendedProperties: { shared: { leafcalSticker: '🎂' } } }),
     mk('demo-family', '❤️', day(0), day(1), null, { transparency: 'transparent', extendedProperties: { shared: { leafcalSticker: '❤️' } } }),
+    mk('demo-family', '週末採買', { date: '2000-01-01' }, { date: '2000-01-02' }, null, { transparency: 'transparent', description: '☐ 牛奶\n☑ 雞蛋\n☐ 衛生紙', extendedProperties: { shared: { leafcalMemo: '1' } } }),
+    mk('demo-primary', '想去的餐廳', { date: '2000-01-01' }, { date: '2000-01-02' }, null, { transparency: 'transparent', description: '朋友推薦的那間拉麵\n☐ 鼎泰豐信義店\n☐ 一蘭拉麵', extendedProperties: { shared: { leafcalMemo: '1' } } }),
   ];
 }
 
@@ -47,10 +49,77 @@ function stripNulls(o) {
 export async function listCalendars() {
   return clone(cals);
 }
+// 示範用的幾個節日
+function demoHolidays() {
+  const y = new Date().getFullYear();
+  const h = (m, d, summary, off = true) => ({ id: `h${y}${m}${d}`, summary, description: off ? '國定假日' : '紀念日', status: 'confirmed',
+    start: { date: ymd(new Date(y, m - 1, d)) }, end: { date: ymd(new Date(y, m - 1, d + 1)) } });
+  return [h(1, 1, '中華民國開國紀念日'), h(2, 28, '和平紀念日'), h(4, 4, '兒童節'), h(5, 1, '勞動節'),
+    h(10, 10, '國慶日'), h(12, 25, '行憲紀念日'), h(12, 24, '平安夜', false), h(2, 14, '情人節', false)];
+}
+
+// 把重複行程（RRULE 的 FREQ / INTERVAL / UNTIL / COUNT）展開成每一次
+function expand(e) {
+  const rule = (e.recurrence || []).find((r) => /^RRULE:/.test(r));
+  if (!rule) return [e];
+  const p = Object.fromEntries(rule.slice(6).split(';').map((kv) => kv.split('=')));
+  const interval = Math.max(1, Number(p.INTERVAL) || 1);
+  const count = Number(p.COUNT) || 0;
+  const allDay = !!e.start.date;
+  const s0 = allDay ? new Date(e.start.date + 'T00:00:00') : new Date(e.start.dateTime);
+  const e0 = allDay ? new Date(e.end.date + 'T00:00:00') : new Date(e.end.dateTime);
+  const len = e0 - s0;
+  let until = new Date(s0.getFullYear() + 2, s0.getMonth(), s0.getDate());
+  if (p.UNTIL) {
+    const m = /^(\d{4})(\d{2})(\d{2})/.exec(p.UNTIL);
+    if (m) until = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59);
+  }
+  const out = [];
+  for (let i = 0; i < 800; i++) {
+    const n = i * interval;
+    const s = new Date(s0);
+    if (p.FREQ === 'MONTHLY' && p.BYDAY && /^-?\d/.test(p.BYDAY)) {
+      const m = /^(-?\d)(\w\w)$/.exec(p.BYDAY);
+      const wd = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'].indexOf(m[2]);
+      const first = new Date(s0.getFullYear(), s0.getMonth() + n, 1, s0.getHours(), s0.getMinutes());
+      const days = [];
+      for (let x = new Date(first); x.getMonth() === first.getMonth(); x.setDate(x.getDate() + 1)) if (x.getDay() === wd) days.push(new Date(x));
+      const pickd = Number(m[1]) > 0 ? days[Number(m[1]) - 1] : days[days.length - 1];
+      if (!pickd) continue;
+      s.setTime(pickd.getTime());
+    } else if (p.BYDAY) {
+      s.setDate(s.getDate() + i);
+      const wd = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][s.getDay()];
+      if (!p.BYDAY.split(',').includes(wd)) { if (s > until) break; continue; }
+    } else if (p.FREQ === 'DAILY') s.setDate(s.getDate() + n);
+    else if (p.FREQ === 'WEEKLY') s.setDate(s.getDate() + n * 7);
+    else if (p.FREQ === 'MONTHLY') { s.setMonth(s.getMonth() + n); if (s.getDate() !== s0.getDate()) continue; }
+    else if (p.FREQ === 'YEARLY') { s.setFullYear(s.getFullYear() + n); if (s.getDate() !== s0.getDate()) continue; }
+    else break;
+    if (s > until || (count && out.length >= count)) break;
+    if ((e.exdates || []).includes(ymd(s))) continue;
+    const en = new Date(s.getTime() + len);
+    const { recurrence, exdates, ...rest } = e;
+    out.push({ ...rest, id: `${e.id}_${ymd(s)}`, recurringEventId: e.id,
+      start: allDay ? { date: ymd(s) } : { dateTime: toRFC3339(s) },
+      end: allDay ? { date: ymd(en) } : { dateTime: toRFC3339(en) } });
+  }
+  return out;
+}
+
 export async function listEvents(calId, params) {
+  if (/#holiday@/.test(calId)) return { items: demoHolidays(), nextSyncToken: null };
   if (!events) seed();
-  if (params.syncToken) return { items: [], nextSyncToken: 'demo' };
-  return { items: clone(events.filter((e) => e.calId === calId)), nextSyncToken: 'demo' };
+  let items = events.filter((e) => e.calId === calId).flatMap(expand);
+  if (params.sharedExtendedProperty) {
+    const [k, v] = params.sharedExtendedProperty.split('=');
+    items = items.filter((e) => e.extendedProperties && e.extendedProperties.shared && e.extendedProperties.shared[k] === v);
+  }
+  if (params.q) {
+    const k = params.q.toLowerCase();
+    items = items.filter((e) => [e.summary, e.location, e.description].some((v) => String(v || '').toLowerCase().includes(k)));
+  }
+  return { items: clone(items), nextSyncToken: 'demo' };
 }
 export async function insertEvent(calId, body) {
   if (!events) seed();
@@ -59,12 +128,37 @@ export async function insertEvent(calId, body) {
   return clone(e);
 }
 export async function patchEvent(calId, id, body) {
-  const e = events.find((x) => x.calId === calId && x.id === id);
-  if (!e) throw new Error('找不到這個行程');
+  let e = events.find((x) => x.calId === calId && x.id === id);
+  if (!e) {
+    // 改重複行程裡的「其中一次」：拆成獨立的一筆
+    const m = /^(.*)_(\d{4}-\d{2}-\d{2})$/.exec(id);
+    const master = m && events.find((x) => x.calId === calId && x.id === m[1]);
+    const inst = master && expand(master).find((x) => x.id === id);
+    if (!inst) throw new Error('找不到這個行程');
+    master.exdates = [...(master.exdates || []), m[2]];
+    e = { ...clone(inst), id: 'demo' + seq++, recurringEventId: undefined };
+    events.push(e);
+  }
   for (const [k, v] of Object.entries(body)) e[k] = k === 'start' || k === 'end' ? stripNulls(v) : v;
   e.updated = new Date().toISOString();
   return clone(e);
 }
 export async function deleteEvent(calId, id) {
+  const m = /^(.*)_(\d{4}-\d{2}-\d{2})$/.exec(id);
+  const master = m && events.find((x) => x.calId === calId && x.id === m[1]);
+  if (master) { master.exdates = [...(master.exdates || []), m[2]]; return; }
   events = events.filter((x) => !(x.calId === calId && x.id === id));
+}
+
+export async function getEvent(calId, id) {
+  const e = (events || []).find((x) => x.calId === calId && x.id === id);
+  if (!e) throw new Error('找不到這個行程');
+  return clone(e);
+}
+
+export async function putEvent(calId, id, body) {
+  const i = events.findIndex((x) => x.calId === calId && x.id === id);
+  if (i < 0) return patchEvent(calId, id, body); // 重複行程的其中一次
+  events[i] = { ...clone(body), id, calId, status: 'confirmed', updated: new Date().toISOString() };
+  return clone(events[i]);
 }
