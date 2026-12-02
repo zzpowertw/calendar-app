@@ -37,8 +37,28 @@
   --shade: 120, 70, 40;
   --banner-bg: #FFE9E3;
   --banner-fg: #7A2A1C;
+  --toast-bg: #3D2C24;
+  --toast-fg: #FFFFFF;
   color-scheme: light;
 }
+
+/* 主題：深色 */
+:root[data-theme="dark"] {
+  --cream: #1C1B20; --card: #28272E; --shadow: #121115; --coral: #B4624F; --coral-dark: #874536; --coral-text: #EBA391;
+  --ink: #ECE7E3; --muted: #A9A19C; --line: #3A3840; --today-cell: #33302F; --sel-cell: #3D3533;
+  --soft: #34333B; --input-bd: #47454E; --input-bg: #222127; --handle: #4A4850; --grid: #34333A; --focus: #C98270;
+  --sel-today: #4A3934; --tint: #302F36; --tint2: #34333B; --col-line: #33323A; --switch-off: #4A4850; --today-col: #2D2B31;
+  --hover: rgba(255, 255, 255, .06); --scrim: rgba(0, 0, 0, .55); --shade: 0, 0, 0; --banner-bg: #3E2E2B; --banner-fg: #F2C3B7;
+  --sun: #F08A7E; --sat: #86B4E8; --danger: #F28B82; --toast-bg: #ECE7E3; --toast-fg: #1C1B20;
+  color-scheme: dark;
+}
+:root[data-theme="dark"] .btn.danger { background: #48292A; }
+:root[data-theme="dark"] .btn.danger.armed { background: #C5443B; color: #fff; }
+:root[data-theme="dark"] .hol-chip.off { background: #48292A; }
+:root[data-theme="dark"] .pin-btn.on { background: #4A3524; color: #F2C08F; }
+:root[data-theme="dark"] .banner.preview { background: #2C3350; color: #C7D0F5; }
+/* 行程的粉嫩色在深色底上稍微壓暗，比較不刺眼 */
+:root[data-theme="dark"] .mv-bar:not(.is-hol), :root[data-theme="dark"] .ev-row, :root[data-theme="dark"] .tg-ev, :root[data-theme="dark"] .ad-bar:not(.is-hol), :root[data-theme="dark"] .detail-chip { filter: brightness(.88) saturate(.95); }
 
 /* 主題：莫蘭迪紫 */
 :root[data-theme="purple"] {
@@ -198,11 +218,19 @@ body.app-mode { position: fixed; inset: 0; overflow: hidden; }
 .li-sub { font-size: 12px; color: var(--muted); }
 
 /* 主題選擇 */
-.theme-pick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.theme-pick button { border-radius: 16px; padding: 10px 8px; background: var(--card); border: 2px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 13px; }
+.theme-pick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.theme-pick button { border-radius: 16px; padding: 10px 4px; white-space: nowrap; background: var(--card); border: 2px solid var(--line); display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 13px; }
 .theme-pick button[aria-pressed="true"] { border-color: var(--coral); font-weight: 700; color: var(--coral-text); }
 .theme-dots { display: flex; gap: 4px; }
 .theme-dots i { width: 18px; height: 18px; border-radius: 9px; display: block; box-shadow: inset 0 0 0 1px rgba(0,0,0,.06); }
+
+/* 進階設定（摺起來） */
+.advanced > summary { cursor: pointer; font-size: 15px; font-weight: 700; list-style: none; display: flex; align-items: center; justify-content: space-between; }
+.advanced > summary::-webkit-details-marker { display: none; }
+.advanced > summary::after { content: '▾'; color: var(--muted); transition: transform .15s; }
+.advanced[open] > summary::after { transform: rotate(180deg); }
+.advanced[open] > summary { margin-bottom: 10px; }
+.advanced .field { margin-top: 8px; }
 
 /* 多個提醒 */
 .remind-list { display: flex; flex-direction: column; gap: 8px; }
@@ -269,7 +297,7 @@ body.app-mode { position: fixed; inset: 0; overflow: hidden; }
 .tg-col { position: relative; border-left: 1px solid var(--col-line); cursor: pointer;
   background-image: repeating-linear-gradient(to bottom, transparent 0, transparent calc(var(--hour-h) - 1px), var(--grid) calc(var(--hour-h) - 1px), var(--grid) var(--hour-h)); }
 .tg-col.is-today { background-color: var(--today-col); }
-.tg-ev { position: absolute; border-radius: 10px; padding: 3px 5px; font-size: 11px; line-height: 1.25; overflow: hidden; text-align: left; display: flex; flex-direction: column; border: 1.5px solid #fff; }
+.tg-ev { position: absolute; border-radius: 10px; padding: 3px 5px; font-size: 11px; line-height: 1.25; overflow: hidden; text-align: left; display: flex; flex-direction: column; border: 1.5px solid var(--card); }
 .tg-ev b { flex: none; font-weight: 700; font-size: 11.5px; line-height: 1.25; overflow-wrap: anywhere; }
 .tg-ev small { flex: none; font-size: 10px; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: clip; }
 .tg:not(.days-1) .tg-ev { padding: 3px 3px; }
@@ -370,7 +398,7 @@ body.app-mode { position: fixed; inset: 0; overflow: hidden; }
 .year-row { display: flex; align-items: center; justify-content: space-between; font-size: 17px; font-weight: 700; }
 
 /* ---------- 提示訊息 ---------- */
-#toast { position: fixed; left: 50%; bottom: calc(96px + var(--safe-b)); transform: translateX(-50%) translateY(20px); background: var(--ink); color: #fff; padding: 10px 18px; border-radius: 14px; font-size: 14px; opacity: 0; pointer-events: none; transition: all .2s; z-index: 60; max-width: calc(100vw - 32px); text-align: center; }
+#toast { position: fixed; left: 50%; bottom: calc(96px + var(--safe-b)); transform: translateX(-50%) translateY(20px); background: var(--toast-bg); color: var(--toast-fg); padding: 10px 18px; border-radius: 14px; font-size: 14px; opacity: 0; pointer-events: none; transition: all .2s; z-index: 60; max-width: calc(100vw - 32px); text-align: center; }
 #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
 /* ---------- 登入畫面 ---------- */

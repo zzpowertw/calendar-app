@@ -15,7 +15,7 @@ import {
 } from './dates.js';
 import { COLORS, COLOR_ORDER, colorLabel, setColorLabels, styleOf } from './categories.js';
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 const CFG = window.APP_CONFIG || {};
 const SYNC_MS = Math.max(10000, Number(CFG.SYNC_INTERVAL_MS) || 30000);
 const MODE_KEY = 'leafcal.mode';
@@ -49,6 +49,7 @@ const THEMES = [
   { id: 'warm', name: '奶油珊瑚', dots: ['#FFF7EE', '#F6E6D6', '#C2533F'], bar: '#FFF7EE' },
   { id: 'purple', name: '莫蘭迪紫', dots: ['#F5F2F6', '#DED3E3', '#82708F'], bar: '#F5F2F6' },
   { id: 'blue', name: '莫蘭迪灰藍', dots: ['#F2F4F6', '#D2DCE4', '#647D8F'], bar: '#F2F4F6' },
+  { id: 'dark', name: '深色', dots: ['#1C1B20', '#34333B', '#B4624F'], bar: '#1C1B20' },
 ];
 function applyTheme(id) {
   const t = THEMES.find((x) => x.id === id) || THEMES[0];
@@ -877,7 +878,8 @@ function settingsHTML() {
       </label>
       <div class="sheet-actions"><button class="btn ghost" data-action="save-name">儲存名稱</button></div>
     </section>
-    <section class="card section"><h2>Google 連線設定</h2>
+    <details class="card section advanced" ${ui.advOpen ? 'open' : ''}><summary>進階：Google 連線設定</summary>
+      <p class="muted" style="font-size:13px">一般不需要動這裡，只有換新的 Google 用戶端 ID 時才會用到。</p>
       <label class="field">Google 用戶端 ID
         <input id="cid-setting" autocomplete="off" spellcheck="false" placeholder="xxxx.apps.googleusercontent.com" value="${esc(auth.getClientId())}">
       </label>
@@ -887,7 +889,7 @@ function settingsHTML() {
         <span class="muted">重新導向 URI</span><code>${esc(auth.redirectUri())}</code>
       </div>
       <div class="sheet-actions"><button class="btn ghost" data-action="save-cid">儲存用戶端 ID</button></div>
-    </section>
+    </details>
     <p class="muted" style="text-align:center;font-size:12px">小葉子日曆 v${APP_VERSION}</p>
   </div>`;
 }
@@ -1625,6 +1627,8 @@ document.addEventListener('change', (e) => {
   if (t.dataset.action === 'memo-check') toggleMemoItem(t);
 });
 
+// 記住「進階」有沒有打開（自動同步重畫時不會被收起來）
+document.addEventListener('toggle', (e) => { if (e.target.classList && e.target.classList.contains('advanced')) ui.advOpen = e.target.open; }, true);
 document.addEventListener('submit', (e) => {
   if (e.target.id === 'memo-quick') { e.preventDefault(); quickMemo(document.getElementById('memo-quick-input')); }
 });
