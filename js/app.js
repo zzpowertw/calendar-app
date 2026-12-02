@@ -15,7 +15,7 @@ import {
 } from './dates.js';
 import { COLORS, COLOR_ORDER, colorLabel, setColorLabels, styleOf } from './categories.js';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.3.1';
 const CFG = window.APP_CONFIG || {};
 const SYNC_MS = Math.max(10000, Number(CFG.SYNC_INTERVAL_MS) || 30000);
 const MODE_KEY = 'leafcal.mode';
@@ -599,13 +599,13 @@ function activityHTML() {
     html += '</div>';
   }
   html += '</section>';
-  const recent = Array.from(store.events.values()).filter((e) => e.updated).sort((a, b) => (a.updated < b.updated ? 1 : -1)).slice(0, 10);
+  const recent = Array.from(store.events.values()).filter((e) => e.updated && !e.memo && !e.holiday).sort((a, b) => (a.updated < b.updated ? 1 : -1)).slice(0, 30);
   if (recent.length) {
     html += '<section class="card section"><h2>最近更新的行程</h2><div class="list">';
     for (const ev of recent) {
       const st = evStyle(ev);
       html += `<button class="list-item" style="width:100%;text-align:left" data-action="open-event" data-key="${esc(ev.key)}">
-        <span class="dot" style="background:${st.fg}"></span><span style="flex:1">${esc(ev.title)}<br><span class="muted" style="font-size:12px">${esc(whenText(ev))}</span></span>
+        <span class="dot" style="background:${st.fg}"></span><span class="li-main"><span class="li-title">${esc(ev.title)}</span><span class="li-sub">${firstDayOf(ev).getFullYear() !== new Date().getFullYear() ? firstDayOf(ev).getFullYear() + '/' : ''}${esc(whenText(ev))}</span></span>
         <span class="muted" style="font-size:12px">${esc(relTime(ev.updated))}</span></button>`;
     }
     html += '</div></section>';
