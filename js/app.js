@@ -13,7 +13,7 @@ import {
 } from './dates.js';
 import { CATS, CAT_ORDER, catKeyOf } from './categories.js';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.0.1';
 const CFG = window.APP_CONFIG || {};
 const SYNC_MS = Math.max(10000, Number(CFG.SYNC_INTERVAL_MS) || 30000);
 const MODE_KEY = 'leafcal.mode';
@@ -182,6 +182,8 @@ function renderApp() {
     <div id="banner"></div>
     <main id="main"></main>
   </div>
+  <div class="statusbar-shield" aria-hidden="true"></div>
+  <div class="tabbar-fade" aria-hidden="true"></div>
   <nav class="tabbar" id="tabbar" aria-label="主要分頁"></nav>`;
   update();
 }

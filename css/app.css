@@ -37,7 +37,11 @@ svg { flex-shrink: 0; }
 .card { background: var(--card); border-radius: var(--radius); box-shadow: 0 3px 0 var(--shadow); }
 
 /* ---------- 外框 ---------- */
-.shell { max-width: 1180px; margin: 0 auto; padding: calc(var(--safe-t) + 10px) 10px calc(110px + var(--safe-b)); }
+.shell { max-width: 1180px; margin: 0 auto; padding: calc(var(--safe-t) + 10px) 10px calc(128px + var(--safe-b)); }
+/* iPhone 主畫面 App：狀態列（時間、電量）底下蓋一條奶油色，往下捲時內容不會跟時間疊在一起 */
+.statusbar-shield { position: fixed; top: 0; left: 0; right: 0; height: var(--safe-t); background: var(--cream); z-index: 30; pointer-events: none; }
+/* 分頁列後面的底色，捲到最下面時內容不會從分頁列縫隙透出來 */
+.tabbar-fade { position: fixed; left: 0; right: 0; bottom: 0; height: calc(40px + var(--safe-b)); background: linear-gradient(to bottom, rgba(255, 247, 238, 0), var(--cream) 60%); z-index: 19; pointer-events: none; }
 
 .topbar { display: flex; align-items: center; justify-content: space-between; padding: 8px 2px 6px 4px; }
 .who { height: 48px; display: flex; align-items: center; gap: 8px; padding: 0 4px; text-align: left; }
