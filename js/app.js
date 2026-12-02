@@ -13,7 +13,7 @@ import {
 } from './dates.js';
 import { COLORS, COLOR_ORDER, colorLabel, setColorLabels, styleOf } from './categories.js';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.1.1';
 const CFG = window.APP_CONFIG || {};
 const SYNC_MS = Math.max(10000, Number(CFG.SYNC_INTERVAL_MS) || 30000);
 const MODE_KEY = 'leafcal.mode';
@@ -1132,8 +1132,23 @@ function boot() {
     renderLogin();
   }
 
-  if ('serviceWorker' in navigator && location.protocol === 'https:') {
-    navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('SW 註冊失敗', e));
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    // 有新版時自動換成新版：新的 Service Worker 接手後重新整理一次
+    // 第一次安裝（原本沒有 Service Worker）時不用重新整理；之後換版才重新整理
+    let hadController = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController) { hadController = true; return; }
+      if (reloaded) return;
+      reloaded = true;
+      // 編輯面板開著時不打斷，關掉後再更新
+      const tryReload = () => { if (!$sheetRoot.innerHTML) location.reload(); else setTimeout(tryReload, 2000); };
+      tryReload();
+    });
+    navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then((reg) => {
+      // 每次切回 App 都檢查有沒有新版
+      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+    }).catch((e) => console.warn('SW 註冊失敗', e));
   }
 }
 
