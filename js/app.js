@@ -11,9 +11,9 @@ import {
   sameDay, dayDiff, ymd, hm, parseYmd, combine, toRFC3339, md, mdw, timeZone, firstDayOf, lastDayOf,
   isMultiDay, relTime,
 } from './dates.js';
-import { CATS, CAT_ORDER, catKeyOf } from './categories.js';
+import { COLORS, COLOR_ORDER, colorLabel, setColorLabels, styleOf } from './categories.js';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const CFG = window.APP_CONFIG || {};
 const SYNC_MS = Math.max(10000, Number(CFG.SYNC_INTERVAL_MS) || 30000);
 const MODE_KEY = 'leafcal.mode';
@@ -75,8 +75,31 @@ function toast(msg) {
 
 // ---------- 行程樣式 ----------
 function evStyle(ev) {
-  const c = CATS[catKeyOf(ev, calById(ev.calId))];
-  return { bg: c.bg, fg: c.fg, label: c.label };
+  return styleOf(ev, calById(ev.calId));
+}
+// 一天裡的「行程」與「貼圖」分開
+const plainOn = (day) => eventsOnDay(day).filter((e) => !e.sticker);
+const stickersOn = (day) => eventsOnDay(day).filter((e) => e.sticker);
+
+// iPhone 瀏海／底部橫條的安全區高度
+let safeProbe = null;
+function safeInsets() {
+  if (!safeProbe) {
+    safeProbe = document.createElement('div');
+    safeProbe.style.cssText = 'position:fixed;left:0;top:0;width:0;visibility:hidden;pointer-events:none;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)';
+    document.body.appendChild(safeProbe);
+  }
+  const cs = getComputedStyle(safeProbe);
+  return { t: parseFloat(cs.paddingTop) || 0, b: parseFloat(cs.paddingBottom) || 0 };
+}
+// 月曆每一列的高度：手機上壓縮到讓下面的清單一打開就看得到
+function monthRowHeight(weeks) {
+  const s = safeInsets();
+  const isWide = wide.matches;
+  const reserve = isWide ? 250 : 380;
+  const avail = window.innerHeight - s.t - s.b - reserve;
+  const [min, max] = isWide ? [72, 118] : [56, 96];
+  return Math.round(Math.max(min, Math.min(max, avail / weeks)));
 }
 function timeLabel(ev, day) {
   if (ev.allDay) return '全天';
@@ -100,6 +123,7 @@ function whenText(ev) {
 // ============================================================
 function renderLogin() {
   ui.screen = 'login';
+  document.body.classList.remove('app-mode');
   const cid = auth.getClientId();
   const valid = auth.isValidClientId(cid);
   $app.innerHTML = `
@@ -176,12 +200,15 @@ async function logout() {
 // ============================================================
 function renderApp() {
   ui.screen = 'app';
+  document.body.classList.add('app-mode');
   $app.innerHTML = `
   <div class="shell">
     <header class="topbar" id="topbar"></header>
     <div id="banner"></div>
     <main id="main"></main>
   </div>
+  <div class="statusbar-shield" aria-hidden="true"></div>
+  <div class="tabbar-fade" aria-hidden="true"></div>
   <nav class="tabbar" id="tabbar" aria-label="主要分頁"></nav>`;
   update();
 }
@@ -241,10 +268,23 @@ function renderMain() {
   // 保留時間軸的捲動位置
   const sc = main.querySelector('.tg-scroll');
   if (sc) ui.tgScroll = sc.scrollTop;
+  const odl = main.querySelector('.day-list');
+  if (odl) ui.dayListScroll = odl.scrollTop;
   if (ui.tab === 'calendar') main.innerHTML = calendarTabHTML();
-  else if (ui.tab === 'activity') main.innerHTML = activityHTML();
-  else if (ui.tab === 'memo') main.innerHTML = memoHTML();
-  else main.innerHTML = settingsHTML();
+  else {
+    const prev = main.querySelector('.page-scroll');
+    const top = prev ? prev.scrollTop : 0;
+    const html = ui.tab === 'activity' ? activityHTML() : ui.tab === 'memo' ? memoHTML() : settingsHTML();
+    main.innerHTML = `<div class="page-scroll">${html}</div>`;
+    if (prev && ui.lastTab === ui.tab) main.querySelector('.page-scroll').scrollTop = top;
+  }
+  const dl = main.querySelector('.day-list');
+  if (dl && ui.lastTab === ui.tab && ui.dayListKey === ymd(ui.selected)) dl.scrollTop = ui.dayListScroll || 0;
+  if (dl) {
+    ui.dayListKey = ymd(ui.selected);
+    dl.addEventListener('scroll', () => { ui.dayListScroll = dl.scrollTop; }, { passive: true });
+  }
+  ui.lastTab = ui.tab;
   const nsc = main.querySelector('.tg-scroll');
   if (nsc) {
     if (ui.tgScroll == null) {
@@ -264,7 +304,7 @@ function calendarTabHTML() {
     : ui.view === 'week' ? timeGridHTML(Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(ui.cursor), i)))
       : timeGridHTML([ui.cursor]);
   const showList = ui.view === 'month' || wide.matches;
-  return `
+  return `<div class="cal-tab">
     <div class="toolbar">
       <div class="seg" role="group" aria-label="檢視方式">${seg('month', '月')}${seg('week', '週')}${seg('day', '日')}</div>
       <div class="pager">
@@ -276,7 +316,7 @@ function calendarTabHTML() {
     <div class="cal-layout">
       <section class="card ${ui.view === 'month' ? 'month' : 'tg'} ${ui.view === 'day' ? 'days-1' : ''}" id="cal-surface" aria-label="行事曆">${body}</section>
       ${showList ? `<aside class="day-list" aria-live="polite">${dayListHTML(ui.selected)}</aside>` : ''}
-    </div>`;
+    </div></div>`;
 }
 
 /** 把行程排進一週（或 N 天）的橫條車道 */
@@ -311,23 +351,27 @@ function monthHTML() {
   const weeks = Math.ceil((dayDiff(gs, ms) + daysInMonth(ms)) / 7);
   const ge = addDays(gs, weeks * 7);
   ensureRange(gs, ge);
-  const evs = eventsBetween(gs, ge);
+  const all = eventsBetween(gs, ge);
+  const evs = all.filter((e) => !e.sticker);
   const today = startOfDay(new Date());
-  const maxLanes = wide.matches ? 4 : 3;
-  const barTop = wide.matches ? 34 : 30;
-  const barGap = wide.matches ? 22 : 20;
+  const rowH = monthRowHeight(weeks);
+  const barTop = wide.matches ? 34 : 29;
+  const barGap = wide.matches ? 22 : 19;
+  const maxLanes = Math.max(1, Math.floor((rowH - barTop - 2) / barGap));
   let html = `<div class="mv-head" aria-hidden="true">${WD.map((w, i) => `<span class="${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}">${w}</span>`).join('')}</div>`;
   for (let w = 0; w < weeks; w++) {
     const ws = addDays(gs, w * 7);
     const { shown, hidden } = layoutBars(ws, 7, evs, maxLanes);
-    html += '<div class="mv-week"><div class="mv-days">';
+    html += `<div class="mv-week" style="height:${rowH}px"><div class="mv-days">`;
     for (let c = 0; c < 7; c++) {
       const d = addDays(ws, c);
       const other = d.getMonth() !== ms.getMonth();
       const cls = ['mv-cell', other && 'is-other', sameDay(d, today) && 'is-today', sameDay(d, ui.selected) && 'is-selected'].filter(Boolean).join(' ');
-      const n = eventsOnDay(d).length;
+      const n = plainOn(d).length;
+      const st = stickersOn(d).map((e) => e.sticker);
       html += `<button class="${cls}" data-action="pick-day" data-date="${ymd(d)}" aria-label="${d.getMonth() + 1} 月 ${d.getDate()} 日，${n ? n + ' 件行程' : '沒有行程'}" ${sameDay(d, ui.selected) ? 'aria-current="date"' : ''}>
         <span class="mv-num ${c === 0 ? 'sun' : c === 6 ? 'sat' : ''}">${d.getDate()}</span>
+        ${st.length ? `<span class="mv-sticker" aria-hidden="true">${esc(st.slice(0, 2).join(''))}</span>` : ''}
         ${hidden[c] ? `<span class="mv-more" aria-hidden="true">+${hidden[c]}</span>` : ''}
       </button>`;
     }
@@ -344,10 +388,16 @@ function monthHTML() {
 }
 
 function dayListHTML(day) {
-  const evs = eventsOnDay(day);
+  const evs = plainOn(day);
+  const stickers = stickersOn(day);
   const isToday = sameDay(day, new Date());
   const head = `${isToday ? '今天 ' : ''}${mdw(day)}${evs.length ? ` 有 ${evs.length} 件事` : ''}`;
-  let html = `<h2><span>${head}</span>${ui.view === 'month' ? `<button class="link-btn" data-action="open-day" data-date="${ymd(day)}">看當天時間軸</button>` : ''}</h2>`;
+  let html = `<h2><span>${head}</span><span class="dl-actions">
+    <button class="link-btn" data-action="sticker-picker" data-date="${ymd(day)}" aria-label="幫這天加貼圖">＋貼圖</button>
+    ${ui.view === 'month' ? `<button class="link-btn" data-action="open-day" data-date="${ymd(day)}">時間軸</button>` : ''}</span></h2>`;
+  if (stickers.length) {
+    html += `<div class="sticker-row">${stickers.map((s) => `<button class="sticker-chip" data-action="open-event" data-key="${esc(s.key)}" aria-label="貼圖 ${esc(s.sticker)}，點一下可以刪除">${esc(s.sticker)}</button>`).join('')}</div>`;
+  }
   if (!evs.length) {
     html += `<div class="empty">這天沒有行程，好好休息 (⁠◍⁠•⁠ᴗ⁠•⁠◍⁠)<br><button class="btn small primary" data-action="new" data-date="${ymd(day)}">${I.newI}新增行程</button></div>`;
     return html;
@@ -367,7 +417,8 @@ function timeGridHTML(days) {
   const n = days.length;
   const start = days[0], end = addDays(days[n - 1], 1);
   ensureRange(start, end);
-  const evs = eventsBetween(start, end);
+  const allEvs = eventsBetween(start, end);
+  const evs = allEvs.filter((e) => !e.sticker);
   const today = startOfDay(new Date());
   const now = new Date();
   const hourH = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hour-h')) || 48;
@@ -377,7 +428,7 @@ function timeGridHTML(days) {
   for (const d of days) {
     const c = d.getDay();
     html += `<button class="tg-dh ${sameDay(d, today) ? 'is-today' : ''}" data-action="open-day" data-date="${ymd(d)}" aria-label="${mdw(d)}">
-      <span class="${c === 0 ? 'sun' : c === 6 ? 'sat' : ''}">${WD[c]}</span><b>${d.getDate()}</b></button>`;
+      <span class="${c === 0 ? 'sun' : c === 6 ? 'sat' : ''}">${WD[c]}</span><b>${d.getDate()}</b>${(() => { const st = stickersOn(d); return st.length ? `<i class="tg-sticker" aria-hidden="true">${esc(st.slice(0, 2).map((e) => e.sticker).join(''))}</i>` : ''; })()}</button>`;
   }
   html += '</div>';
 
@@ -512,6 +563,14 @@ function settingsHTML() {
     <section class="card section"><h2>要顯示的日曆</h2>
       <div class="list">${cals || '<p class="muted">同步後會列出您的 Google 日曆</p>'}</div>
     </section>
+    <section class="card section"><h2>顏色名稱</h2>
+      <p class="muted" style="font-size:13px">顏色跟 Google 日曆的「活動顏色」一模一樣，在 Google 日曆上色的行程，這裡也會顯示同一種顏色。可以幫每個顏色取名字（例如 藍莓＝工作）。</p>
+      <div class="color-labels">${COLOR_ORDER.map((id) => `<label class="color-label">
+        <span class="color-swatch" style="background:${COLORS[id].bg};color:${COLORS[id].fg}">${COLORS[id].google}</span>
+        <input data-color-id="${id}" maxlength="8" value="${esc(colorLabel(id))}" aria-label="${COLORS[id].google} 的名稱"></label>`).join('')}</div>
+      <p class="muted" style="font-size:13px">沒上色的行程會用所屬日曆的顏色；日曆顏色在 Google 日曆裡改，同步後這裡也會變。</p>
+      <div class="sheet-actions"><button class="btn ghost" data-action="save-colors">儲存顏色名稱</button></div>
+    </section>
     <section class="card section"><h2>個人化</h2>
       <label class="field">顯示名稱（左上角頭像與標題）
         <input id="name-input" maxlength="12" value="${esc(displayName())}">
@@ -567,6 +626,16 @@ function openEvent(key) {
   const ev = store.events.get(key);
   if (!ev) { toast('找不到這個行程，可能已經被刪除'); return; }
   const cal = calById(ev.calId);
+  if (ev.sticker) {
+    const canEdit = cal ? cal.writable : true;
+    return openSheet(`<div class="sheet-body" style="align-items:center;text-align:center">
+      <div class="sticker-big" aria-hidden="true">${esc(ev.sticker)}</div>
+      <h2 style="margin:0">${esc(mdw(firstDayOf(ev)))} 的貼圖</h2>
+      ${cal ? `<p class="muted" style="margin:0">放在「${esc(cal.name)}」</p>` : ''}
+      ${canEdit ? `<div class="sheet-actions" style="width:100%"><button class="btn ghost" data-action="close-sheet">留著</button>
+        <button class="btn danger" data-action="delete-event" data-key="${esc(ev.key)}">${I.trashI}拿掉貼圖</button></div>` : ''}
+    </div>`, '貼圖');
+  }
   const st = evStyle(ev);
   const writable = cal ? cal.writable : true;
   const desc = htmlToText(ev.description);
@@ -633,7 +702,9 @@ function openEditor(ev, preset = {}) {
     end = allDay ? startOfDay(start) : addMinutes(start, 60);
   }
   const defCal = defaultCalendar();
-  const cat0 = ev ? catKeyOf(ev, calById(ev.calId)) : (defCal ? defCal.cat : 'work');
+  const color0 = ev && ev.colorId && COLORS[ev.colorId] ? ev.colorId : '';
+  const baseCal = ev ? calById(ev.calId) : defCal;
+  const calStyle = styleOf({ colorId: null }, baseCal);
   const desc0 = ev ? htmlToText(ev.description) : '';
   const sheet = openSheet(`
     <form class="sheet-body" id="editor" novalidate>
@@ -654,8 +725,9 @@ function openEditor(ev, preset = {}) {
           <input type="time" name="et" value="${hm(end)}" aria-label="結束時間" step="300" ${allDay ? 'hidden' : ''}>
         </div>
       </div>
-      <fieldset class="cats"><legend>分類</legend>
-        ${CAT_ORDER.map((k) => `<label class="cat-chip" style="color:${CATS[k].fg}"><input type="radio" name="cat" value="${k}" ${k === cat0 ? 'checked' : ''}><span style="background:${CATS[k].bg}">${CATS[k].label}</span></label>`).join('')}
+      <fieldset class="cats"><legend>顏色</legend>
+        <label class="cat-chip" style="color:${calStyle.fg}"><input type="radio" name="cat" value="" ${color0 === '' ? 'checked' : ''}><span style="background:${calStyle.bg}">日曆預設</span></label>
+        ${COLOR_ORDER.map((id) => `<label class="cat-chip" style="color:${COLORS[id].fg}"><input type="radio" name="cat" value="${id}" ${id === color0 ? 'checked' : ''}><span style="background:${COLORS[id].bg}">${esc(colorLabel(id))}</span></label>`).join('')}
       </fieldset>
       ${isNew && writableCals.length > 1 ? `<label class="field">放在哪個日曆
         <select name="cal">${writableCals.map((c) => `<option value="${esc(c.id)}" ${defCal && c.id === defCal.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
@@ -702,7 +774,7 @@ function openEditor(ev, preset = {}) {
     const title = el('title').value.trim();
     if (!title) { err.textContent = '請輸入標題'; el('title').focus(); return; }
     const isAllDay = el('allDay').checked;
-    const cat = (f.querySelector('input[name=cat]:checked') || {}).value || 'work';
+    const color = (f.querySelector('input[name=cat]:checked') || {}).value || '';
     const body = { summary: title, location: el('location').value.trim() };
     if (isAllDay) {
       const sd = parseYmd(el('sd').value), ed = parseYmd(el('ed').value);
@@ -718,7 +790,7 @@ function openEditor(ev, preset = {}) {
       body.start = { dateTime: toRFC3339(s), timeZone: tz, date: null };
       body.end = { dateTime: toRFC3339(en), timeZone: tz, date: null };
     }
-    if (isNew || cat !== cat0) body.colorId = CATS[cat].colorId;
+    if (isNew ? color : color !== color0) body.colorId = color || null; // null = 改回日曆預設色
     const desc = el('description').value;
     if (isNew ? desc.trim() : desc !== desc0) body.description = desc;
 
@@ -752,6 +824,51 @@ function openEditor(ev, preset = {}) {
       if (e2 && e2.name === 'AuthError') onAuthExpired();
     }
   });
+}
+
+// ---------- 貼圖 ----------
+const STICKERS = ['🎂', '❤️', '🎉', '🎁', '💍', '👶', '✈️', '🏖️', '⛰️', '🏕️', '🚗', '🚄',
+  '🍻', '🍰', '🍜', '☕', '🍱', '🍣', '💼', '📌', '📝', '💰', '📚', '🎓',
+  '🏥', '💊', '🦷', '💇', '🏃', '⚽', '🎵', '🎬', '🎮', '🛍️', '🐶', '🐱',
+  '🌸', '🎄', '🎆', '⭐', '🌙', '☀️', '🌧️', '🔥', '😴', '🥳', '💕', '🍀'];
+
+function openStickerPicker(dateStr) {
+  const day = parseYmd(dateStr);
+  const writable = store.calendars.filter((c) => c.writable);
+  if (!writable.length) { toast('沒有可以寫入的日曆'); return; }
+  const def = defaultCalendar();
+  openSheet(`<div class="sheet-body">
+    <h2>幫 ${esc(mdw(day))} 加貼圖</h2>
+    ${writable.length > 1 ? `<label class="field">放在哪個日曆（共用日曆的話，對方也看得到）
+      <select id="sticker-cal">${writable.map((c) => `<option value="${esc(c.id)}" ${def && c.id === def.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>` : ''}
+    <div class="sticker-grid">${STICKERS.map((e) => `<button data-action="add-sticker" data-emoji="${esc(e)}" data-date="${esc(dateStr)}" aria-label="貼上 ${esc(e)}">${esc(e)}</button>`).join('')}</div>
+    <p class="muted" style="font-size:12px;margin:0">貼圖會存成 Google 日曆裡的一個全天活動，換手機或在電腦上也看得到。</p>
+  </div>`, '選擇貼圖');
+}
+
+async function addSticker(btn) {
+  const emoji = btn.dataset.emoji;
+  const day = parseYmd(btn.dataset.date);
+  const sel = document.getElementById('sticker-cal');
+  const calId = sel ? sel.value : (defaultCalendar() || {}).id;
+  if (!calId || isNaN(day)) return;
+  btn.disabled = true;
+  try {
+    await createEvent(calId, {
+      summary: emoji,
+      start: { date: ymd(day) },
+      end: { date: ymd(addDays(day, 1)) },
+      transparency: 'transparent', // 不影響「忙碌／有空」
+      extendedProperties: { shared: { leafcalSticker: emoji } },
+    });
+    const cal = calById(calId);
+    if (cal && !cal.visible) await setCalendarVisible(calId, true);
+    closeSheet();
+    toast(`貼上 ${emoji} 了 (⁠≧⁠▽⁠≦⁠)`);
+  } catch (e) {
+    btn.disabled = false;
+    handleActionError(e);
+  }
 }
 
 // ---------- 切換月份與日曆 ----------
@@ -897,6 +1014,15 @@ document.addEventListener('click', async (e) => {
       else toast(store.netError ? '同步失敗：' + store.netError : '已同步到最新');
       return;
     case 'search': return toast('搜尋功能會在第二版加入喔');
+    case 'sticker-picker': return openStickerPicker(t.dataset.date);
+    case 'add-sticker': return addSticker(t);
+    case 'save-colors': {
+      const map = {};
+      document.querySelectorAll('[data-color-id]').forEach((i) => { map[i.dataset.colorId] = i.value; });
+      setColorLabels(map);
+      toast('顏色名稱已儲存');
+      return update();
+    }
     case 'logout': return logout();
     case 'save-name': {
       const v = (document.getElementById('name-input').value || '').trim();
@@ -936,6 +1062,11 @@ document.addEventListener('touchend', (e) => {
 }, { passive: true });
 
 wide.addEventListener('change', () => update());
+let resizeTimer;
+window.addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => { if (ui.screen === 'app' && ui.tab === 'calendar') renderMain(); }, 150);
+});
 
 // ============================================================
 // 自動同步：切回 App 立即同步 + 開著時每 30 秒

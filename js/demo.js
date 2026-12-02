@@ -31,6 +31,9 @@ function seed() {
     mk('demo-primary', '尾牙', at(16, 18), at(16, 21), '6'),
     mk('demo-primary', '週會', at(1, 9, 30), at(1, 10, 30), '9'),
     mk('demo-primary', '牙醫回診', at(1, 10), at(1, 11), '4'),
+    mk('demo-primary', '和客戶吃飯', at(3, 12), at(3, 13, 30), null),
+    mk('demo-family', '🎂', day(8), day(9), null, { transparency: 'transparent', extendedProperties: { shared: { leafcalSticker: '🎂' } } }),
+    mk('demo-family', '❤️', day(0), day(1), null, { transparency: 'transparent', extendedProperties: { shared: { leafcalSticker: '❤️' } } }),
   ];
 }
 
