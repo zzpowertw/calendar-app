@@ -25,7 +25,8 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--cream); color: var(--ink); font-family: var(--font); -webkit-text-size-adjust: 100%; }
-body { min-height: 100vh; min-height: 100dvh; -webkit-tap-highlight-color: transparent; overscroll-behavior-y: none; }
+html, body { overflow-x: hidden; }
+body { touch-action: pan-x pan-y; min-height: 100vh; min-height: 100dvh; -webkit-tap-highlight-color: transparent; overscroll-behavior-y: none; }
 button { font-family: inherit; font-size: inherit; border: 0; background: none; cursor: pointer; color: inherit; padding: 0; }
 input, select, textarea { font-family: inherit; font-size: 16px; color: var(--ink); }
 a { color: var(--coral-text); }
@@ -43,7 +44,7 @@ body.app-mode { position: fixed; inset: 0; overflow: hidden; }
 .topbar, #banner, .toolbar { flex: none; }
 #main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .cal-tab { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.page-scroll { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 2px 2px calc(110px + var(--safe-b)); }
+.page-scroll { overflow-x: hidden; touch-action: pan-y; flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; padding: 2px 2px calc(110px + var(--safe-b)); }
 :root { --tabbar-space: calc(92px + var(--safe-b)); }
 /* iPhone 主畫面 App：狀態列（時間、電量）底下蓋一條奶油色，往下捲時內容不會跟時間疊在一起 */
 .statusbar-shield { position: fixed; top: 0; left: 0; right: 0; height: var(--safe-t); background: var(--cream); z-index: 30; pointer-events: none; }
@@ -99,7 +100,7 @@ body.app-mode { position: fixed; inset: 0; overflow: hidden; }
 .mv-bar.is-past { opacity: .5; }
 
 /* ---------- 當天清單 ---------- */
-.day-list { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 8px; padding: 2px 4px calc(var(--tabbar-space) + 10px); }
+.day-list { overflow-x: hidden; touch-action: pan-y; flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 8px; padding: 2px 4px calc(var(--tabbar-space) + 10px); }
 .day-list > * { flex: none; }
 .dl-actions { display: flex; gap: 4px; }
 .sticker-row { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -182,7 +183,10 @@ body.app-mode { position: fixed; inset: 0; overflow: hidden; }
 .field input, .field select, .field textarea { width: 100%; border: 1.5px solid #EED9C6; background: #FFFCF8; border-radius: 12px; padding: 10px 12px; min-height: 44px; }
 .field input:focus, .field select:focus, .field textarea:focus { outline: none; border-color: var(--coral); }
 .field textarea { resize: vertical; min-height: 72px; }
-.field-row { display: grid; grid-template-columns: 1.3fr 1fr; gap: 8px; }
+.field-row { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 8px; }
+/* iPhone 的日期／時間欄位天生很寬，會把面板撐到左右可以滑；統一外觀並允許縮小 */
+.field input[type="date"], .field input[type="time"] { -webkit-appearance: none; appearance: none; display: block; min-width: 0; max-width: 100%; text-align: left; line-height: 1.3; }
+.field input::-webkit-date-and-time-value { text-align: left; }
 .field-row.all-day { grid-template-columns: 1fr; }
 .switch-row { display: flex; align-items: center; justify-content: space-between; font-size: 15px; padding: 4px 0; min-height: 44px; }
 .switch { appearance: none; -webkit-appearance: none; width: 50px; height: 30px; border-radius: 15px; background: #E9D6C4; position: relative; cursor: pointer; transition: background .15s; margin: 0; }
@@ -208,7 +212,7 @@ body.app-mode { position: fixed; inset: 0; overflow: hidden; }
 
 /* ---------- 彈出面板 ---------- */
 .sheet-backdrop { position: fixed; inset: 0; background: rgba(61, 44, 36, .35); z-index: 40; display: flex; align-items: flex-end; justify-content: center; animation: fade .15s ease-out; }
-.sheet { width: 100%; max-width: 560px; max-height: 92vh; max-height: 92dvh; overflow-y: auto; background: var(--cream); border-radius: 26px 26px 0 0; padding: 10px 18px calc(22px + var(--safe-b)); animation: up .2s ease-out; -webkit-overflow-scrolling: touch; }
+.sheet { overflow-x: hidden; overscroll-behavior: contain; touch-action: pan-y; width: 100%; max-width: 560px; max-height: 92vh; max-height: 92dvh; overflow-y: auto; background: var(--cream); border-radius: 26px 26px 0 0; padding: 10px 18px calc(22px + var(--safe-b)); animation: up .2s ease-out; -webkit-overflow-scrolling: touch; }
 .sheet-handle { width: 40px; height: 5px; border-radius: 3px; background: #E5CDB8; margin: 0 auto 10px; }
 .sheet h2 { margin: 4px 0 14px; font-size: 20px; }
 .sheet-body { display: flex; flex-direction: column; gap: 14px; }
