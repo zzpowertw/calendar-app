@@ -1,6 +1,6 @@
 // 小葉子日曆 Service Worker：讓 App 可以離線開啟、啟動更快
 // 每次更新程式碼時，把 VERSION 加一，手機上的舊快取就會被換掉。
-const VERSION = 'v1.1.0';
+const VERSION = 'v1.1.1';
 const SHELL_CACHE = 'leafcal-shell-' + VERSION;
 const FONT_CACHE = 'leafcal-fonts';
 
@@ -23,7 +23,12 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(SHELL_CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // cache: 'reload' 跳過瀏覽器的 HTTP 快取（GitHub Pages 會快取 10 分鐘），確保拿到最新檔案
+  event.waitUntil(
+    caches.open(SHELL_CACHE)
+      .then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' }))))
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener('activate', (event) => {
@@ -56,28 +61,16 @@ self.addEventListener('fetch', (event) => {
   // 只處理自己網站的檔案；Google 日曆 API、登入一律直接走網路
   if (url.origin !== self.location.origin) return;
 
-  // 頁面：網路優先（拿到最新版），離線時用快取
-  if (req.mode === 'navigate') {
-    event.respondWith(
-      fetch(req)
-        .then((res) => {
-          const copy = res.clone();
-          caches.open(SHELL_CACHE).then((c) => c.put('./index.html', copy));
-          return res;
-        })
-        .catch(() => caches.match('./index.html')),
-    );
-    return;
-  }
-
-  // 其他檔案：先給快取（快），同時在背景更新
+  // 自己網站的檔案：網路優先（有網路就拿最新版），離線時才用快取
   event.respondWith(
-    caches.open(SHELL_CACHE).then(async (c) => {
-      const hit = await c.match(req, { ignoreSearch: true });
-      const net = fetch(req)
-        .then((res) => { if (res.ok) c.put(req, res.clone()); return res; })
-        .catch(() => hit);
-      return hit || net;
-    }),
+    fetch(req.mode === 'navigate' ? req.url : req, { cache: 'no-cache' })
+      .then((res) => {
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(SHELL_CACHE).then((c) => c.put(req.mode === 'navigate' ? './index.html' : req, copy));
+        }
+        return res;
+      })
+      .catch(async () => (await caches.match(req, { ignoreSearch: true })) || (req.mode === 'navigate' ? caches.match('./index.html') : Response.error())),
   );
 });
