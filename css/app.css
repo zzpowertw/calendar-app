@@ -299,7 +299,15 @@ body.app-mode { position: fixed; inset: 0; overflow: hidden; }
 
 /* ---------- 彈出面板 ---------- */
 .sheet-backdrop { position: fixed; inset: 0; background: rgba(61, 44, 36, .35); z-index: 40; display: flex; align-items: flex-end; justify-content: center; animation: fade .15s ease-out; }
-.sheet { overflow-x: hidden; overscroll-behavior: contain; touch-action: pan-y; width: 100%; max-width: 560px; max-height: 92vh; max-height: 92dvh; overflow-y: auto; background: var(--cream); border-radius: 26px 26px 0 0; padding: 10px 18px calc(22px + var(--safe-b)); animation: up .2s ease-out; -webkit-overflow-scrolling: touch; }
+.sheet { width: 100%; max-width: 560px; max-height: 92vh; max-height: 92dvh; display: flex; flex-direction: column; overflow: hidden; background: var(--cream); border-radius: 26px 26px 0 0; animation: up .2s ease-out; }
+/* 捲動放在裡面這層，圓角外框就不會被捲軸切到 */
+.sheet-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; touch-action: pan-y; -webkit-overflow-scrolling: touch; padding: 10px 18px calc(22px + var(--safe-b)); scrollbar-width: thin; scrollbar-color: #E5CDB8 transparent; }
+.sheet-scroll::-webkit-scrollbar { width: 8px; }
+.sheet-scroll::-webkit-scrollbar-track { background: transparent; margin: 18px 0; }
+.sheet-scroll::-webkit-scrollbar-thumb { background: #E5CDB8; border-radius: 4px; border: 2px solid var(--cream); }
+/* 新增／編輯的「取消・儲存」固定在面板底部，不用滑到最下面 */
+.sheet-scroll:has(.sticky-foot) { padding-bottom: 0; }
+.sticky-foot { position: sticky; bottom: 0; z-index: 2; margin: 0 -18px; padding: 12px 18px calc(14px + var(--safe-b)); background: var(--cream); box-shadow: 0 -8px 12px -8px rgba(120, 70, 40, .18); }
 .sheet-handle { width: 40px; height: 5px; border-radius: 3px; background: #E5CDB8; margin: 0 auto 10px; }
 .sheet h2 { margin: 4px 0 14px; font-size: 20px; }
 .sheet-body { display: flex; flex-direction: column; gap: 14px; }
@@ -346,7 +354,9 @@ body.app-mode { position: fixed; inset: 0; overflow: hidden; }
   .mv-bar { height: 20px; line-height: 20px; font-size: 12px; }
   .mv-more { font-size: 11px; right: 6px; bottom: 4px; }
   .sheet-backdrop { align-items: center; }
-  .sheet { border-radius: 26px; max-height: 86vh; padding-bottom: 22px; }
+  .sheet { border-radius: 26px; max-height: 86vh; }
+  .sheet-scroll { padding-bottom: 22px; }
+  .sticky-foot { padding-bottom: 16px; }
   .sheet-handle { display: none; }
 }
 

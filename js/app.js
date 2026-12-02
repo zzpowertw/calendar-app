@@ -15,7 +15,7 @@ import {
 } from './dates.js';
 import { COLORS, COLOR_ORDER, colorLabel, setColorLabels, styleOf } from './categories.js';
 
-const APP_VERSION = '1.3.2';
+const APP_VERSION = '1.3.3';
 const CFG = window.APP_CONFIG || {};
 const SYNC_MS = Math.max(10000, Number(CFG.SYNC_INTERVAL_MS) || 30000);
 const MODE_KEY = 'leafcal.mode';
@@ -695,7 +695,7 @@ function openMemoEditor(m) {
       <select name="cal">${writable.map((c) => `<option value="${esc(c.id)}" ${def && c.id === def.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>` : ''}
     ${m ? commentsHTML(m, canEdit) : ''}
     <p class="form-error" role="alert" id="memo-error"></p>
-    ${canEdit ? `<div class="sheet-actions">
+    ${canEdit ? `<div class="sheet-actions sticky-foot">
       ${m ? `<button type="button" class="btn danger" data-action="memo-delete" data-key="${esc(m.key)}">${I.trashI}刪除</button>
         <button type="button" class="btn ghost" data-action="memo-pin" data-key="${esc(m.key)}">${m.pinned ? '取消釘選' : '📌 釘選'}</button>` : '<button type="button" class="btn ghost" data-action="close-sheet">取消</button>'}
       <button type="submit" class="btn primary">儲存</button>
@@ -879,7 +879,7 @@ let sheetCleanup = null;
 function openSheet(html, label) {
   closeSheet();
   $sheetRoot.innerHTML = `<div class="sheet-backdrop" data-action="backdrop">
-    <div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(label)}"><div class="sheet-handle" aria-hidden="true"></div>${html}</div></div>`;
+    <div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(label)}"><div class="sheet-scroll"><div class="sheet-handle" aria-hidden="true"></div>${html}</div></div></div>`;
   const prevFocus = document.activeElement;
   const sheet = $sheetRoot.querySelector('.sheet');
   const onKey = (e) => { if (e.key === 'Escape') closeSheet(); };
@@ -1129,7 +1129,7 @@ function openEditor(ev, preset = {}) {
       <label class="field">備註<textarea name="description" rows="3" maxlength="4000">${esc(desc0)}</textarea></label>
       <p class="muted" style="font-size:12px;margin:0">提醒會由手機上的 Google 日曆 App 跳通知。</p>
       <p class="form-error" role="alert" id="editor-error"></p>
-      <div class="sheet-actions">
+      <div class="sheet-actions sticky-foot">
         <button type="button" class="btn ghost" data-action="close-sheet">取消</button>
         <button type="submit" class="btn primary">儲存</button>
       </div>
