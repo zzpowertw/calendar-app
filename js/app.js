@@ -15,7 +15,7 @@ import {
 } from './dates.js';
 import { COLORS, COLOR_ORDER, colorLabel, setColorLabels, styleOf } from './categories.js';
 
-const APP_VERSION = '1.3.3';
+const APP_VERSION = '1.4.0';
 const CFG = window.APP_CONFIG || {};
 const SYNC_MS = Math.max(10000, Number(CFG.SYNC_INTERVAL_MS) || 30000);
 const MODE_KEY = 'leafcal.mode';
@@ -42,6 +42,22 @@ const ui = {
 
 // PR 預覽版（網址在 /preview/pr-N/ 底下）：顯示提示、不註冊 Service Worker
 const PREVIEW = (/\/preview\/pr-(\d+)\//.exec(location.pathname) || [])[1] || null;
+
+// ---------- 主題顏色（存在這台裝置） ----------
+const THEME_KEY = 'leafcal.theme';
+const THEMES = [
+  { id: 'warm', name: '奶油珊瑚', dots: ['#FFF7EE', '#F6E6D6', '#C2533F'], bar: '#FFF7EE' },
+  { id: 'purple', name: '莫蘭迪紫', dots: ['#F5F2F6', '#DED3E3', '#82708F'], bar: '#F5F2F6' },
+  { id: 'blue', name: '莫蘭迪灰藍', dots: ['#F2F4F6', '#D2DCE4', '#647D8F'], bar: '#F2F4F6' },
+];
+function applyTheme(id) {
+  const t = THEMES.find((x) => x.id === id) || THEMES[0];
+  if (t.id === 'warm') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t.id;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', t.bar);
+  return t.id;
+}
+let currentTheme = applyTheme(LS.get(THEME_KEY));
 
 const displayName = () => LS.get(NAME_KEY) || '葉董';
 
@@ -838,6 +854,10 @@ function settingsHTML() {
     <section class="card section"><h2>要顯示的日曆</h2>
       <div class="list">${cals || '<p class="muted">同步後會列出您的 Google 日曆</p>'}</div>
     </section>
+    <section class="card section"><h2>主題顏色</h2>
+      <div class="theme-pick" role="group" aria-label="主題顏色">${THEMES.map((t) => `<button data-action="set-theme" data-theme="${t.id}" aria-pressed="${currentTheme === t.id}">
+        <span class="theme-dots" aria-hidden="true">${t.dots.map((c) => `<i style="background:${c}"></i>`).join('')}</span>${esc(t.name)}</button>`).join('')}</div>
+    </section>
     <section class="card section"><h2>顯示設定</h2>
       <label class="switch-row">一週從星期一開始<input type="checkbox" class="switch" data-action="week-start" ${getWeekStart() === 1 ? 'checked' : ''}></label>
       <label class="switch-row">顯示台灣國定假日與節日<input type="checkbox" class="switch" data-action="toggle-holidays" ${holidaysEnabled() ? 'checked' : ''}></label>
@@ -1518,6 +1538,10 @@ document.addEventListener('click', async (e) => {
       else toast(store.netError ? '同步失敗：' + store.netError : '已同步到最新');
       return;
     case 'search': return openSearch();
+    case 'set-theme':
+      currentTheme = applyTheme(t.dataset.theme);
+      LS.set(THEME_KEY, currentTheme);
+      return update();
     case 'pin-event': {
       const ev = store.events.get(t.dataset.key);
       if (!ev) return;
