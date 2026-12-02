@@ -6,6 +6,7 @@ import {
   eventsBetween, eventsOnDay, calById, visibleCalendars, defaultCalendar, setCalendarVisible,
   createEvent, updateEvent, deleteEvent, markChangesSeen, updateSeries, deleteSeries,
   searchLocal, searchRemote, holidaysOn, holidaysEnabled, setHolidaysEnabled, loadHolidays,
+  addComment, deleteComment, setPinned, loadMemos, createMemo, updateMemo, deleteMemo, memoByKey,
 } from './store.js';
 import {
   WD, pad, startOfDay, addDays, addMinutes, startOfMonth, addMonths, startOfWeek, daysInMonth,
@@ -14,7 +15,7 @@ import {
 } from './dates.js';
 import { COLORS, COLOR_ORDER, colorLabel, setColorLabels, styleOf } from './categories.js';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.3.0';
 const CFG = window.APP_CONFIG || {};
 const SYNC_MS = Math.max(10000, Number(CFG.SYNC_INTERVAL_MS) || 30000);
 const MODE_KEY = 'leafcal.mode';
@@ -31,7 +32,7 @@ const wide = window.matchMedia('(min-width: 900px)');
 const ui = {
   screen: 'login', // 'login' | 'app'
   tab: 'calendar',
-  view: ['month', 'week', 'day'].includes(LS.get(VIEW_KEY)) ? LS.get(VIEW_KEY) : 'month',
+  view: ['month', 'week', 'day', 'list'].includes(LS.get(VIEW_KEY)) ? LS.get(VIEW_KEY) : 'month',
   cursor: startOfDay(new Date()),
   selected: startOfDay(new Date()),
   tgScroll: null,
@@ -273,6 +274,8 @@ function renderMain() {
   // 保留時間軸的捲動位置
   const sc = main.querySelector('.tg-scroll');
   if (sc) ui.tgScroll = sc.scrollTop;
+  const oag = main.querySelector('.agenda-scroll');
+  if (oag) ui.agScroll = oag.scrollTop; else ui.agKey = null;
   const odl = main.querySelector('.day-list');
   if (odl) ui.dayListScroll = odl.scrollTop;
   if (ui.tab === 'calendar') main.innerHTML = calendarTabHTML();
@@ -288,6 +291,14 @@ function renderMain() {
   if (dl) {
     ui.dayListKey = ymd(ui.selected);
     dl.addEventListener('scroll', () => { ui.dayListScroll = dl.scrollTop; }, { passive: true });
+  }
+  // 清單檢視：換月份時捲到今天
+  const ag = main.querySelector('.agenda-scroll');
+  if (ag) {
+    const k = ymd(startOfMonth(ui.cursor));
+    if (ui.agKey !== k) { ui.agKey = k; const t = ag.querySelector('#ag-today'); ag.scrollTop = t ? t.offsetTop - 8 : 0; }
+    else ag.scrollTop = ui.agScroll || 0;
+    ag.addEventListener('scroll', () => { ui.agScroll = ag.scrollTop; }, { passive: true });
   }
   ui.lastTab = ui.tab;
   const nsc = main.querySelector('.tg-scroll');
@@ -306,12 +317,13 @@ function renderMain() {
 function calendarTabHTML() {
   const seg = (v, label) => `<button data-action="view" data-view="${v}" aria-pressed="${ui.view === v}">${label}</button>`;
   const body = ui.view === 'month' ? monthHTML()
+    : ui.view === 'list' ? listViewHTML()
     : ui.view === 'week' ? timeGridHTML(Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(ui.cursor), i)))
       : timeGridHTML([ui.cursor]);
-  const showList = ui.view === 'month' || wide.matches;
+  const showList = ui.view === 'month' || (wide.matches && ui.view !== 'list');
   return `<div class="cal-tab">
     <div class="toolbar">
-      <div class="seg" role="group" aria-label="檢視方式">${seg('month', '月')}${seg('week', '週')}${seg('day', '日')}</div>
+      <div class="seg" role="group" aria-label="檢視方式">${seg('month', '月')}${seg('week', '週')}${seg('day', '日')}${seg('list', '清單')}</div>
       <div class="pager">
         <button class="icon-btn" data-action="prev" aria-label="上一頁">${I.chevL}</button>
         <button class="today-btn" data-action="today">今天</button>
@@ -319,7 +331,7 @@ function calendarTabHTML() {
       </div>
     </div>
     <div class="cal-layout">
-      <section class="card ${ui.view === 'month' ? 'month' : 'tg'} ${ui.view === 'day' ? 'days-1' : ''}" id="cal-surface" aria-label="行事曆">${body}</section>
+      <section class="card ${ui.view === 'month' ? 'month' : ui.view === 'list' ? 'agenda' : 'tg'} ${ui.view === 'day' ? 'days-1' : ''}" id="cal-surface" aria-label="行事曆">${body}</section>
       ${showList ? `<aside class="day-list" aria-live="polite">${dayListHTML(ui.selected)}</aside>` : ''}
     </div></div>`;
 }
@@ -349,6 +361,52 @@ function layoutBars(rangeStart, nDays, events, maxLanes) {
     else for (let c = sg.col; c < sg.col + sg.span; c++) hidden[c]++;
   }
   return { shown, hidden, laneCount: Math.min(lanes.length, maxLanes) };
+}
+
+// ---------- 直式清單檢視：整個月一天一天往下排 ----------
+function listViewHTML() {
+  const ms = startOfMonth(ui.cursor);
+  const n = daysInMonth(ms);
+  ensureRange(ms, addDays(ms, n));
+  const today = startOfDay(new Date());
+  let html = '<div class="agenda-scroll">';
+  let any = false;
+  for (let i = 0; i < n; i++) {
+    const d = addDays(ms, i);
+    const evs = sortPinned(plainOn(d));
+    const st = stickersOn(d);
+    const hols = holidaysOn(d);
+    const isToday = sameDay(d, today);
+    if (!evs.length && !st.length && !hols.length && !isToday) continue;
+    any = true;
+    const c = d.getDay();
+    const off = hols.some((h) => h.off);
+    html += `<div class="ag-day ${isToday ? 'is-today' : ''} ${d < today ? 'is-past' : ''}" ${isToday ? 'id="ag-today"' : ''}>
+      <button class="ag-date" data-action="open-day" data-date="${ymd(d)}" aria-label="${mdw(d)}，看時間軸">
+        <b class="${c === 0 || off ? 'sun' : c === 6 ? 'sat' : ''}">${d.getDate()}</b><span class="${c === 0 || off ? 'sun' : c === 6 ? 'sat' : ''}">${WD[c]}</span>
+        ${st.length ? `<i aria-hidden="true">${esc(st.slice(0, 2).map((e) => e.sticker).join(''))}</i>` : ''}
+      </button>
+      <div class="ag-list">
+        ${hols.map((h) => `<span class="hol-chip ${h.off ? 'off' : ''}">${I.flag}${esc(h.name)}</span>`).join('')}
+        ${evs.map((ev) => evRowHTML(ev, d)).join('')}
+        ${!evs.length && isToday ? '<p class="muted" style="margin:6px 0;font-size:14px">今天沒有行程 (⁠◍⁠•⁠ᴗ⁠•⁠◍⁠)</p>' : ''}
+      </div></div>`;
+  }
+  if (!any) html += '<p class="empty">這個月還沒有行程</p>';
+  return html + '</div>';
+}
+
+/** 釘選的行程排最前面 */
+function sortPinned(evs) {
+  return evs.slice().sort((a, b) => (b.pinned - a.pinned));
+}
+function evRowHTML(ev, day) {
+  const st = evStyle(ev);
+  return `<button class="ev-row" data-action="open-event" data-key="${esc(ev.key)}" style="background:${st.bg};color:${st.fg}">
+      <span class="ev-time">${esc(timeLabel(ev, day))}</span>
+      <span class="ev-title">${ev.pinned ? '<span aria-label="已釘選">📌</span> ' : ''}${esc(ev.title)}${ev.comments && ev.comments.length ? ` <span class="ev-badge" aria-label="${ev.comments.length} 則留言">💬${ev.comments.length}</span>` : ''}</span>
+      ${I.arrow}
+    </button>`;
 }
 
 /** 節日當成「假的全天行程」排進彩條（只顯示文字，點不下去） */
@@ -400,7 +458,7 @@ function monthHTML() {
       const st = sg.ev.hol ? { bg: 'transparent', fg: sg.ev.off ? 'var(--sun)' : 'var(--muted)' } : evStyle(sg.ev);
       const past = !sg.ev.hol && lastDayOf(sg.ev) < today;
       const cls = ['mv-bar', sg.ev.hol && 'is-hol', sg.openL && 'open-l', sg.openR && 'open-r', past && 'is-past'].filter(Boolean).join(' ');
-      html += `<span class="${cls}" aria-hidden="true" style="left:calc(${(sg.col * 100) / 7}% + 2px);width:calc(${(sg.span * 100) / 7}% - 4px);top:${barTop + sg.lane * barGap}px;background:${st.bg};color:${st.fg}">${esc(sg.ev.title)}</span>`;
+      html += `<span class="${cls}" aria-hidden="true" style="left:calc(${(sg.col * 100) / 7}% + 2px);width:calc(${(sg.span * 100) / 7}% - 4px);top:${barTop + sg.lane * barGap}px;background:${st.bg};color:${st.fg}">${sg.ev.pinned ? '📌' : ''}${esc(sg.ev.title)}</span>`;
     }
     html += '</div>';
   }
@@ -426,14 +484,7 @@ function dayListHTML(day) {
     html += `<div class="empty">這天沒有行程，好好休息 (⁠◍⁠•⁠ᴗ⁠•⁠◍⁠)<br><button class="btn small primary" data-action="new" data-date="${ymd(day)}">${I.newI}新增行程</button></div>`;
     return html;
   }
-  for (const ev of evs) {
-    const st = evStyle(ev);
-    html += `<button class="ev-row" data-action="open-event" data-key="${esc(ev.key)}" style="background:${st.bg};color:${st.fg}">
-      <span class="ev-time">${esc(timeLabel(ev, day))}</span>
-      <span class="ev-title">${esc(ev.title)}</span>
-      ${I.arrow}
-    </button>`;
-  }
+  for (const ev of sortPinned(evs)) html += evRowHTML(ev, day);
   return html;
 }
 
@@ -562,11 +613,200 @@ function activityHTML() {
   return html + '</div>';
 }
 
+// ---------- 備忘錄分頁 ----------
+// 內容格式：一般文字＋「☐ 項目」「☑ 項目」勾選清單
+function parseMemo(desc) {
+  const items = [], note = [];
+  for (const line of htmlToText(desc).split('\n')) {
+    const m = /^\s*([☐☑✅□■]|\[( |x|X)\])\s*(.*)$/.exec(line);
+    if (m) items.push({ done: m[1] === '☑' || m[1] === '✅' || m[1] === '■' || /x/i.test(m[2] || ''), text: m[3] });
+    else note.push(line);
+  }
+  return { items, note: note.join('\n').trim() };
+}
+function buildMemo(note, items) {
+  const lines = [];
+  if (note.trim()) lines.push(note.trim());
+  for (const it of items) if (it.text.trim()) lines.push(`${it.done ? '☑' : '☐'} ${it.text.trim()}`);
+  return lines.join('\n');
+}
+
 function memoHTML() {
-  return `<div class="page"><section class="card section" style="text-align:center;padding:36px 20px">
-    <div style="font-size:40px;color:var(--coral)" aria-hidden="true">${svg('<path d="M5 3h10l4 4v14H5z"/><path d="M9 11h6M9 15h6"/>', 48, 1.8)}</div>
-    <h2>備忘錄還在準備中</h2>
-    <p class="muted">這個分頁會在之後的版本加入，敬請期待 (⁠≧⁠▽⁠≦⁠)</p></section></div>`;
+  if (!store.memosLoaded && !store.memos.length) loadMemos();
+  const writable = store.calendars.filter((c) => c.writable && c.visible);
+  let html = `<div class="page">
+    <form class="card section memo-quick" id="memo-quick">
+      <label class="sr-only" for="memo-quick-input">新增備忘錄</label>
+      <input id="memo-quick-input" maxlength="200" placeholder="快速記一筆，按 Enter 新增" autocomplete="off" enterkeyhint="done">
+      <button type="submit" class="btn primary small">${I.newI}新增</button>
+      <button type="button" class="btn ghost small" data-action="memo-new">清單</button>
+    </form>`;
+  if (!store.memos.length) {
+    html += `<section class="card section" style="text-align:center;padding:30px 20px">
+      <div style="color:var(--coral)" aria-hidden="true">${svg('<path d="M5 3h10l4 4v14H5z"/><path d="M9 11h6M9 15h6"/>', 44, 1.8)}</div>
+      <h2>${store.memosLoaded ? '還沒有備忘錄' : '讀取中…'}</h2>
+      <p class="muted">購物清單、想去的地方、還沒決定日期的事，都可以先記在這裡 (⁠◍⁠•⁠ᴗ⁠•⁠◍⁠)<br>日期確定後按「排進行事曆」就會變成行程。</p></section>`;
+  }
+  for (const m of store.memos) {
+    const cal = calById(m.calId);
+    const { items, note } = parseMemo(m.description);
+    const done = items.filter((i) => i.done).length;
+    const canEdit = cal ? cal.writable : false;
+    html += `<section class="card section memo-card">
+      <div class="memo-head">
+        <h2>${m.pinned ? '📌 ' : ''}${esc(m.title)}</h2>
+        ${cal ? `<span class="memo-cal"><span class="dot" style="background:${esc(cal.color)}"></span>${esc(cal.name)}</span>` : ''}
+      </div>
+      ${note ? `<p class="memo-note">${linkify(note)}</p>` : ''}
+      ${items.length ? `<div class="memo-items">${items.map((it, i) => `<label class="memo-item ${it.done ? 'done' : ''}">
+        <input type="checkbox" data-action="memo-check" data-key="${esc(m.key)}" data-i="${i}" ${it.done ? 'checked' : ''} ${canEdit ? '' : 'disabled'}>
+        <span>${esc(it.text)}</span></label>`).join('')}</div>
+        <p class="muted memo-count">完成 ${done} / ${items.length}</p>` : ''}
+      ${m.comments.length ? `<p class="muted memo-count">💬 ${m.comments.length} 則留言</p>` : ''}
+      <div class="memo-actions">
+        <button class="link-btn" data-action="memo-edit" data-key="${esc(m.key)}">${canEdit ? '編輯' : '查看'}</button>
+        ${canEdit ? `<button class="link-btn" data-action="memo-schedule" data-key="${esc(m.key)}">排進行事曆</button>` : ''}
+      </div>
+    </section>`;
+  }
+  if (!writable.length && store.calendars.length) html += '<p class="muted" style="text-align:center">沒有可以寫入的日曆，只能查看。</p>';
+  return html + '<p class="muted" style="text-align:center;font-size:12px">備忘錄存在 Google 日曆裡（2000/1/1 那天），共用日曆的人也看得到。</p></div>';
+}
+
+function openMemoEditor(m) {
+  const isNew = !m;
+  const writable = store.calendars.filter((c) => c.writable);
+  if (isNew && !writable.length) { toast('沒有可以寫入的日曆'); return; }
+  const cal = m && calById(m.calId);
+  const canEdit = isNew || (cal ? cal.writable : false);
+  const { items, note } = m ? parseMemo(m.description) : { items: [], note: '' };
+  const def = defaultCalendar();
+  const sheet = openSheet(`<form class="sheet-body" id="memo-editor" novalidate>
+    <h2>${isNew ? '新增備忘錄' : canEdit ? '編輯備忘錄' : '備忘錄'}</h2>
+    <label class="field">標題<input name="title" maxlength="200" required value="${esc(m ? m.title : '')}" placeholder="例如：週末採買" ${canEdit ? '' : 'readonly'}></label>
+    <label class="field">勾選清單（一行一項）<textarea name="items" rows="5" placeholder="牛奶\n雞蛋\n衛生紙" ${canEdit ? '' : 'readonly'}>${esc(items.map((i) => i.text).join('\n'))}</textarea></label>
+    <label class="field">備註<textarea name="note" rows="2" ${canEdit ? '' : 'readonly'}>${esc(note)}</textarea></label>
+    ${isNew && writable.length > 1 ? `<label class="field">放在哪個日曆（共用日曆的話對方也看得到）
+      <select name="cal">${writable.map((c) => `<option value="${esc(c.id)}" ${def && c.id === def.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>` : ''}
+    ${m ? commentsHTML(m, canEdit) : ''}
+    <p class="form-error" role="alert" id="memo-error"></p>
+    ${canEdit ? `<div class="sheet-actions">
+      ${m ? `<button type="button" class="btn danger" data-action="memo-delete" data-key="${esc(m.key)}">${I.trashI}刪除</button>
+        <button type="button" class="btn ghost" data-action="memo-pin" data-key="${esc(m.key)}">${m.pinned ? '取消釘選' : '📌 釘選'}</button>` : '<button type="button" class="btn ghost" data-action="close-sheet">取消</button>'}
+      <button type="submit" class="btn primary">儲存</button>
+    </div>` : ''}
+  </form>`, isNew ? '新增備忘錄' : '備忘錄');
+  const f = sheet.querySelector('#memo-editor');
+  if (isNew) setTimeout(() => f.elements.namedItem('title').focus(), 250);
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!canEdit) return;
+    const err = sheet.querySelector('#memo-error');
+    const title = f.elements.namedItem('title').value.trim();
+    if (!title) { err.textContent = '請輸入標題'; return; }
+    // 保留原本已勾選的項目
+    const doneSet = new Set(items.filter((i) => i.done).map((i) => i.text.trim()));
+    const newItems = f.elements.namedItem('items').value.split('\n').map((t) => t.replace(/^\s*[-*•☐☑]\s*/, '').trim()).filter(Boolean)
+      .map((t) => ({ text: t, done: doneSet.has(t) }));
+    const desc = buildMemo(f.elements.namedItem('note').value, newItems);
+    const btn = f.querySelector('button[type=submit]');
+    btn.disabled = true;
+    try {
+      if (isNew) {
+        const sel = f.elements.namedItem('cal');
+        await createMemo(sel ? sel.value : def.id, title, desc);
+      } else {
+        await updateMemo(m, { summary: title, description: desc });
+      }
+      closeSheet();
+      toast(isNew ? '記下來了 (⁠≧⁠▽⁠≦⁠)' : '已儲存');
+    } catch (e2) {
+      err.textContent = actionErrorText(e2);
+      btn.disabled = false;
+      if (e2 && e2.name === 'AuthError') onAuthExpired();
+    }
+  });
+}
+
+async function quickMemo(input) {
+  const title = input.value.trim();
+  if (!title) return;
+  const def = defaultCalendar();
+  if (!def) return toast('沒有可以寫入的日曆');
+  input.disabled = true;
+  try {
+    await createMemo(def.id, title, '');
+    toast('記下來了 (⁠≧⁠▽⁠≦⁠)');
+    renderMain(); // 輸入框有焦點時不會自動重畫，這裡手動重畫
+    const ni = document.getElementById('memo-quick-input');
+    if (ni) ni.focus();
+    return;
+  } catch (e) { handleActionError(e); }
+  input.disabled = false;
+  input.focus();
+}
+
+async function toggleMemoItem(cb) {
+  const m = memoByKey(cb.dataset.key);
+  if (!m) return;
+  const { items, note } = parseMemo(m.description);
+  const i = Number(cb.dataset.i);
+  if (!items[i]) return;
+  items[i].done = cb.checked;
+  cb.closest('.memo-item').classList.toggle('done', cb.checked);
+  try { await updateMemo(m, { description: buildMemo(note, items) }); }
+  catch (e) { cb.checked = !cb.checked; handleActionError(e); }
+}
+
+// 排進行事曆：打開新增行程（內容帶入），存好後把備忘錄刪掉
+function scheduleMemo(m) {
+  const { items, note } = parseMemo(m.description);
+  const desc = buildMemo(note, items);
+  openEditor(null, {
+    copyFrom: { title: m.title, description: desc, location: '', colorId: null, calId: m.calId, allDay: false, reminders: null,
+      start: (() => { const d = new Date(ui.selected); d.setHours(9, 0, 0, 0); return d; })(),
+      end: (() => { const d = new Date(ui.selected); d.setHours(10, 0, 0, 0); return d; })() },
+    heading: '排進行事曆',
+    onSaved: async () => { try { await deleteMemo(m); } catch (e) { handleActionError(e); } },
+  });
+}
+
+// ---------- 留言 ----------
+function commentsHTML(ev, canWrite) {
+  const me = displayName();
+  return `<div class="comments" data-key="${esc(ev.key)}">
+    <h3>💬 留言${ev.comments.length ? `（${ev.comments.length}）` : ''}</h3>
+    ${ev.comments.map((c) => `<div class="comment">
+      <span class="avatar sm" aria-hidden="true">${esc((c.name || '?').slice(0, 1))}</span>
+      <div class="comment-body"><b>${esc(c.name || '某人')}</b><span class="muted">${c.at ? esc(relTime(new Date(c.at).toISOString())) : ''}</span>
+        <p>${linkify(c.text)}</p>
+        ${canWrite && c.name === me ? `<button type="button" class="link-btn" data-action="comment-del" data-key="${esc(ev.key)}" data-ckey="${esc(c.key)}">刪除</button>` : ''}
+      </div></div>`).join('')}
+    ${canWrite ? `<div class="comment-new">
+      <input class="comment-input" maxlength="280" placeholder="留言給一起看這個日曆的人…" aria-label="留言內容" enterkeyhint="send">
+      <button type="button" class="btn primary small" data-action="comment-add" data-key="${esc(ev.key)}">送出</button>
+    </div>` : ''}
+  </div>`;
+}
+
+// 留言／釘選改完後，原地更新面板
+function findAny(key) { return store.events.get(key) || memoByKey(key); }
+function refreshDetail(key) {
+  if (memoByKey(key)) return openMemoEditor(memoByKey(key));
+  const ev = store.events.get(key);
+  if (ev) openEvent(key);
+}
+async function addCommentFrom(btn) {
+  const ev = findAny(btn.dataset.key);
+  const input = btn.closest('.comment-new').querySelector('.comment-input');
+  const text = input.value.trim();
+  if (!ev || !text) return;
+  btn.disabled = true; input.disabled = true;
+  try {
+    const nev = await addComment(ev, displayName(), text);
+    refreshDetail(nev ? nev.key : ev.key);
+    setTimeout(() => { const c = document.querySelector('.sheet .comments'); if (c) c.scrollIntoView({ block: 'end' }); }, 50);
+  } catch (e) { btn.disabled = false; input.disabled = false; handleActionError(e); }
 }
 
 function settingsHTML() {
@@ -638,10 +878,10 @@ function openSheet(html, label) {
   const prevFocus = document.activeElement;
   const sheet = $sheetRoot.querySelector('.sheet');
   const onKey = (e) => { if (e.key === 'Escape') closeSheet(); };
-  sheet.addEventListener('keydown', onKey);
+  document.addEventListener('keydown', onKey);
   const first = sheet.querySelector('input:not([type=hidden]), button, select, textarea');
   if (first && wide.matches) first.focus();
-  sheetCleanup = () => { if (prevFocus && prevFocus.focus) try { prevFocus.focus({ preventScroll: true }); } catch { /* ignore */ } };
+  sheetCleanup = () => { document.removeEventListener('keydown', onKey); if (prevFocus && prevFocus.focus) try { prevFocus.focus({ preventScroll: true }); } catch { /* ignore */ } };
   return sheet;
 }
 function closeSheet() {
@@ -677,7 +917,8 @@ function openEvent(key) {
   const rem = reminderText(ev);
   const sheet = openSheet(`
     <div class="sheet-body">
-      <span class="detail-chip" style="background:${st.bg};color:${st.fg}">${esc(st.label)}</span>
+      <div class="detail-top"><span class="detail-chip" style="background:${st.bg};color:${st.fg}">${esc(st.label)}</span>
+        ${writable ? `<button class="pin-btn ${ev.pinned ? 'on' : ''}" data-action="pin-event" data-key="${esc(ev.key)}" aria-pressed="${ev.pinned}">📌 ${ev.pinned ? '已釘選' : '釘選'}</button>` : ''}</div>
       <h2 class="detail-title">${esc(ev.title)}</h2>
       <div class="detail-row">${I.clock}<span>${esc(whenText(ev))}</span></div>
       ${ev.recurring ? `<div class="detail-row">${I.repeat}<span>重複行程</span></div>` : ''}
@@ -691,6 +932,7 @@ function openEvent(key) {
         <button class="btn primary" data-action="edit-event" data-key="${esc(ev.key)}">${I.editI}編輯</button>
       </div>` : `<div class="note">這個日曆是唯讀的，只能查看。</div>
         <div class="sheet-actions"><button class="btn ghost" data-action="copy-event" data-key="${esc(ev.key)}">${I.copyI}複製到我的日曆</button></div>`}
+      ${commentsHTML(ev, writable)}
       ${store.mode === 'google' && ev.htmlLink ? `<a href="${esc(ev.htmlLink)}" target="_blank" rel="noopener" style="text-align:center;font-size:14px">在 Google 日曆開啟</a>` : ''}
     </div>`, '行程詳情');
   return sheet;
@@ -806,7 +1048,7 @@ function openEditor(ev, preset = {}) {
   const desc0 = src ? htmlToText(src.description) : '';
   const rem0 = !src || src.reminders === null || src.reminders === undefined ? '' : src.reminders.length ? String(src.reminders[0]) : 'none';
   const isSeries = !!(ev && ev.recurring);
-  const title = isCopy ? '複製行程' : isNew ? '新增行程' : '編輯行程';
+  const title = preset.heading || (isCopy ? '複製行程' : isNew ? '新增行程' : '編輯行程');
   const sheet = openSheet(`
     <form class="sheet-body" id="editor" novalidate>
       <h2>${title}</h2>
@@ -954,12 +1196,13 @@ function openEditor(ev, preset = {}) {
         saved = await updateEvent(ev, body);
       }
       closeSheet();
+      if (preset.onSaved) await preset.onSaved(saved);
       if (saved && !scopeAll) {
         ui.selected = firstDayOf(saved);
         ui.cursor = ui.selected;
       }
       update();
-      toast(isCopy ? '已複製一份 (⁠≧⁠▽⁠≦⁠)' : isNew ? (rrule ? '已新增重複行程 (•̀ᴗ•́)و' : '已新增，Google 日曆也同步了 (•̀ᴗ•́)و') : scopeAll ? '整串重複行程都改好了' : '已儲存變更');
+      toast(preset.heading ? '排進行事曆了 (•̀ᴗ•́)و' : isCopy ? '已複製一份 (⁠≧⁠▽⁠≦⁠)' : isNew ? (rrule ? '已新增重複行程 (•̀ᴗ•́)و' : '已新增，Google 日曆也同步了 (•̀ᴗ•́)و') : scopeAll ? '整串重複行程都改好了' : '已儲存變更');
     } catch (e2) {
       err.textContent = actionErrorText(e2);
       btn.disabled = false;
@@ -1110,7 +1353,7 @@ function onAuthExpired() {
 }
 
 function move(dir) {
-  if (ui.view === 'month') {
+  if (ui.view === 'month' || ui.view === 'list') {
     ui.cursor = addMonths(ui.cursor, dir);
     const today = new Date();
     ui.selected = sameDay(startOfMonth(today), ui.cursor) ? startOfDay(today) : ui.cursor;
@@ -1153,6 +1396,7 @@ document.addEventListener('click', async (e) => {
     case 'tab':
       ui.tab = t.dataset.tab;
       if (ui.tab === 'activity') markChangesSeen();
+      if (ui.tab === 'memo') loadMemos();
       window.scrollTo(0, 0);
       return update();
     case 'new': {
@@ -1208,6 +1452,41 @@ document.addEventListener('click', async (e) => {
       else toast(store.netError ? '同步失敗：' + store.netError : '已同步到最新');
       return;
     case 'search': return openSearch();
+    case 'pin-event': {
+      const ev = store.events.get(t.dataset.key);
+      if (!ev) return;
+      t.disabled = true;
+      try { await setPinned(ev, !ev.pinned); toast(ev.pinned ? '取消釘選' : '釘選了，會排在當天最上面 📌'); refreshDetail(ev.key); }
+      catch (err) { t.disabled = false; handleActionError(err); }
+      return;
+    }
+    case 'comment-add': return addCommentFrom(t);
+    case 'comment-del': {
+      const ev = findAny(t.dataset.key);
+      if (!ev) return;
+      if (!t.classList.contains('armed')) { t.classList.add('armed'); t.textContent = '確定刪除？'; return; }
+      t.disabled = true;
+      try { await deleteComment(ev, t.dataset.ckey); refreshDetail(ev.key); } catch (err) { handleActionError(err); }
+      return;
+    }
+    case 'memo-new': return openMemoEditor(null);
+    case 'memo-edit': { const m = memoByKey(t.dataset.key); if (m) openMemoEditor(m); return; }
+    case 'memo-schedule': { const m = memoByKey(t.dataset.key); if (m) scheduleMemo(m); return; }
+    case 'memo-pin': {
+      const m = memoByKey(t.dataset.key);
+      if (!m) return;
+      t.disabled = true;
+      try { await setPinned(m, !m.pinned); refreshDetail(m.key); } catch (err) { t.disabled = false; handleActionError(err); }
+      return;
+    }
+    case 'memo-delete': {
+      const m = memoByKey(t.dataset.key);
+      if (!m) return;
+      if (!t.classList.contains('armed')) { t.classList.add('armed'); t.textContent = '再點一次確認'; return; }
+      t.disabled = true;
+      try { await deleteMemo(m); closeSheet(); toast('已刪除備忘錄'); } catch (err) { t.disabled = false; handleActionError(err); }
+      return;
+    }
     case 'copy-event': {
       const ev = store.events.get(t.dataset.key);
       if (ev) openEditor(null, { copyFrom: ev });
@@ -1253,6 +1532,19 @@ document.addEventListener('change', (e) => {
   if (t.dataset.action === 'toggle-cal') setCalendarVisible(t.dataset.cal, t.checked);
   if (t.dataset.action === 'week-start') { setWeekStart(t.checked ? 1 : 0); toast(t.checked ? '一週從星期一開始' : '一週從星期日開始'); }
   if (t.dataset.action === 'toggle-holidays') setHolidaysEnabled(t.checked);
+  if (t.dataset.action === 'memo-check') toggleMemoItem(t);
+});
+
+document.addEventListener('submit', (e) => {
+  if (e.target.id === 'memo-quick') { e.preventDefault(); quickMemo(document.getElementById('memo-quick-input')); }
+});
+// 留言輸入框按 Enter 就送出
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.isComposing && e.target.classList && e.target.classList.contains('comment-input')) {
+    e.preventDefault();
+    const btn = e.target.closest('.comment-new').querySelector('[data-action=comment-add]');
+    if (btn) addCommentFrom(btn);
+  }
 });
 
 // 左右滑動換頁（手機）

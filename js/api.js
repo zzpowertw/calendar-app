@@ -67,7 +67,7 @@ export async function listEvents(calId, params) {
   let pageToken, nextSyncToken = null;
   const base = params.syncToken
     ? { syncToken: params.syncToken, singleEvents: true, maxResults: 2500 }
-    : { timeMin: params.timeMin, timeMax: params.timeMax, singleEvents: true, maxResults: 2500, q: params.q };
+    : { timeMin: params.timeMin, timeMax: params.timeMax, singleEvents: true, maxResults: 2500, q: params.q, sharedExtendedProperty: params.sharedExtendedProperty };
   let guard = 0;
   do {
     const r = await call(`/calendars/${enc(calId)}/events`, { query: { ...base, pageToken } });
@@ -83,6 +83,10 @@ export const getEvent = (calId, eventId) =>
 
 export const insertEvent = (calId, body) =>
   call(`/calendars/${enc(calId)}/events`, { method: 'POST', body });
+
+// 整筆覆蓋（改 extendedProperties 時用，確保刪掉的欄位真的被刪掉）
+export const putEvent = (calId, eventId, body) =>
+  call(`/calendars/${enc(calId)}/events/${enc(eventId)}`, { method: 'PUT', body });
 
 export const patchEvent = (calId, eventId, body) =>
   call(`/calendars/${enc(calId)}/events/${enc(eventId)}`, { method: 'PATCH', body });

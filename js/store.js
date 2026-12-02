@@ -34,15 +34,26 @@ const backend = () => (store.mode === 'demo' ? demo : api);
 
 function slim(g) {
   const { id, summary, start, end, colorId, location, description, updated, htmlLink, recurringEventId, status, reminders } = g;
-  const sticker = g.extendedProperties && g.extendedProperties.shared && g.extendedProperties.shared.leafcalSticker;
+  const shared = g.extendedProperties && g.extendedProperties.shared;
   const out = { id, summary, start, end, colorId, location, description, updated, htmlLink, recurringEventId, status };
   if (reminders) out.reminders = reminders;
-  if (sticker) out.extendedProperties = { shared: { leafcalSticker: sticker } };
+  if (shared && Object.keys(shared).length) out.extendedProperties = { shared: { ...shared } };
   return out;
+}
+
+// 行程留言：存在 extendedProperties.shared 的 lc_xxx 欄位（共用日曆的人都看得到）
+function parseComments(shared) {
+  const out = [];
+  for (const [k, v] of Object.entries(shared || {})) {
+    if (!/^lc_/.test(k)) continue;
+    try { const o = JSON.parse(v); out.push({ key: k, name: String(o.n || ''), text: String(o.t || ''), at: Number(o.a) || 0 }); } catch { /* 格式不對就略過 */ }
+  }
+  return out.sort((a, b) => (a.at - b.at) || (a.key < b.key ? -1 : 1));
 }
 
 function normalize(calId, g) {
   if (!g || !g.id || !g.start) return null;
+  const shared = (g.extendedProperties && g.extendedProperties.shared) || {};
   const allDay = !!g.start.date;
   let start, end;
   if (allDay) {
@@ -74,6 +85,10 @@ function normalize(calId, g) {
       : (g.reminders.overrides || []).map((r) => Number(r.minutes)).filter((n) => n >= 0).sort((a, b) => a - b),
     // 使用者自己訂閱的「節日」日曆：當成假日顯示，不畫成行程
     holiday: /#holiday@/.test(calId),
+    pinned: shared.leafcalPin === '1',
+    // 備忘錄：放在 2000/1/1 的全天活動＋leafcalMemo 標記，不顯示在行事曆上
+    memo: shared.leafcalMemo === '1',
+    comments: parseComments(shared),
     // 貼圖：一個全天行程，extendedProperties 裡標記 leafcalSticker（存在 Google，所以會跨裝置同步）
     sticker: (g.extendedProperties && g.extendedProperties.shared && g.extendedProperties.shared.leafcalSticker) || null,
     g: slim(g),
@@ -107,6 +122,7 @@ function persist() {
       changes: store.changes,
       unseen: store.unseen,
       events: Array.from(store.events.values(), (e) => [e.calId, e.g]),
+      memos: (store.memos || []).map((m) => [m.calId, m.g]),
     };
     try {
       localStorage.setItem(CACHE_KEY, JSON.stringify(data));
@@ -128,6 +144,7 @@ export function loadCache() {
     store.unseen = Number(data.unseen) || 0;
     store.events.clear();
     for (const [calId, g] of data.events || []) upsert(calId, g);
+    store.memos = (data.memos || []).map(([calId, g]) => normalize(calId, g)).filter(Boolean);
     return store.calendars.length > 0;
   } catch {
     return false;
@@ -141,6 +158,8 @@ export function clearAll() {
   store.lastSyncAt = null;
   store.changes = [];
   store.unseen = 0;
+  store.memos = [];
+  store.memosLoaded = false;
   store.authExpired = false;
   store.netError = null;
   LS.del(CACHE_KEY);
@@ -236,11 +255,12 @@ async function incrementalSync(cal) {
     const key = cal.id + '|' + g.id;
     const old = store.events.get(key);
     if (g.status === 'cancelled') {
-      if (old) { store.events.delete(key); logChange('delete', old.title); }
+      if (old) { store.events.delete(key); if (old.memo) memoDirty = true; else logChange('delete', old.title); }
       continue;
     }
     const ev = upsert(cal.id, g);
     if (!ev) continue;
+    if (ev.memo) { memoDirty = true; continue; }
     if (!old) logChange('new', ev.title, ev.updated);
     else if (old.updated !== ev.updated) logChange('edit', ev.title, ev.updated);
   }
@@ -291,6 +311,7 @@ export function syncAll({ force = false, calendars = false } = {}) {
       store.lastSyncAt = new Date().toISOString();
       store.authExpired = false;
       loadHolidays();
+      if (memoDirty || calendars) loadMemos();
       store.netError = null;
     } catch (e) {
       handleError(e);
@@ -333,7 +354,7 @@ export function eventsBetween(a, b) {
   const vis = new Set(visibleCalendars().map((c) => c.id));
   const out = [];
   for (const ev of store.events.values()) {
-    if (!vis.has(ev.calId)) continue;
+    if (!vis.has(ev.calId) || ev.memo) continue;
     const end = ev.end > ev.start ? ev.end : new Date(ev.start.getTime() + 1);
     if (ev.start < b && end > a) out.push(ev);
   }
@@ -434,7 +455,7 @@ export function searchLocal(q) {
   const vis = new Set(visibleCalendars().map((c) => c.id));
   const out = [];
   for (const ev of store.events.values()) {
-    if (!vis.has(ev.calId) || ev.holiday) continue;
+    if (!vis.has(ev.calId) || ev.holiday || ev.memo) continue;
     if (norm(ev.title).includes(k) || norm(ev.location).includes(k) || norm(ev.description).includes(k) || (ev.sticker && ev.sticker.includes(q.trim()))) out.push(ev);
   }
   return out.sort((a, b) => a.start - b.start);
@@ -536,3 +557,105 @@ export function setMode(mode) {
   if (mode !== 'google') return;
   loadCache();
 }
+
+// ---------- 行程的共用欄位（釘選、留言） ----------
+
+/** 讀最新的完整行程，改 extendedProperties.shared 後整筆寫回（changes 裡值為 null 代表刪除） */
+export async function setSharedProps(ev, changes) {
+  const full = await backend().getEvent(ev.calId, ev.id);
+  const shared = { ...((full.extendedProperties && full.extendedProperties.shared) || {}) };
+  for (const [k, v] of Object.entries(changes)) { if (v === null) delete shared[k]; else shared[k] = String(v); }
+  full.extendedProperties = { ...(full.extendedProperties || {}), shared };
+  const g = await backend().putEvent(ev.calId, ev.id, full);
+  const nev = upsert(ev.calId, g);
+  if (nev && nev.memo) replaceMemo(nev);
+  persist();
+  emit();
+  return nev;
+}
+
+export function addComment(ev, name, text) {
+  const t = String(text || '').trim().slice(0, 280);
+  if (!t) return Promise.resolve(ev);
+  const key = 'lc_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  return setSharedProps(ev, { [key]: JSON.stringify({ n: String(name || '').slice(0, 20), t, a: Date.now() }) });
+}
+export const deleteComment = (ev, key) => setSharedProps(ev, { [key]: null });
+export const setPinned = (ev, on) => setSharedProps(ev, { leafcalPin: on ? '1' : null });
+
+// ---------- 備忘錄 ----------
+// 每則備忘錄＝Google 日曆裡一個 2000/1/1 的全天活動（不佔忙碌時間），
+// summary＝標題、description＝內容（「☐ 項目」「☑ 項目」是勾選清單），所以在 Google 日曆裡也看得懂。
+
+export const MEMO_DATE = '2000-01-01';
+store.memos = [];
+store.memosLoaded = false;
+let memoDirty = false;
+
+function replaceMemo(m) {
+  const i = store.memos.findIndex((x) => x.key === m.key);
+  if (i >= 0) store.memos[i] = m; else store.memos.unshift(m);
+}
+const sortMemos = () => store.memos.sort((a, b) => (b.pinned - a.pinned) || (a.updated < b.updated ? 1 : -1));
+
+let memoPromise = null;
+export function loadMemos() {
+  if (!store.mode) return Promise.resolve();
+  if (memoPromise) return memoPromise;
+  memoDirty = false;
+  memoPromise = (async () => {
+    try {
+      const cals = visibleCalendars().filter((c) => !/#holiday@|#contacts@/.test(c.id));
+      const lists = await Promise.all(cals.map(async (cal) => {
+        const { items } = await backend().listEvents(cal.id, { sharedExtendedProperty: 'leafcalMemo=1' });
+        return items.filter((g) => g.status !== 'cancelled').map((g) => normalize(cal.id, g)).filter(Boolean);
+      }));
+      store.memos = lists.flat();
+      sortMemos();
+      store.memosLoaded = true;
+      persist();
+    } catch (e) {
+      handleError(e);
+    } finally {
+      memoPromise = null;
+      emit();
+    }
+  })();
+  return memoPromise;
+}
+
+export async function createMemo(calId, title, description) {
+  const g = await backend().insertEvent(calId, {
+    summary: title,
+    description,
+    start: { date: MEMO_DATE },
+    end: { date: '2000-01-02' },
+    transparency: 'transparent',
+    reminders: { useDefault: false, overrides: [] },
+    extendedProperties: { shared: { leafcalMemo: '1' } },
+  });
+  const m = normalize(calId, g);
+  if (m) { replaceMemo(m); sortMemos(); }
+  persist();
+  emit();
+  return m;
+}
+
+export async function updateMemo(m, fields) {
+  const g = await backend().patchEvent(m.calId, m.id, fields);
+  const nm = normalize(m.calId, g);
+  if (nm) { replaceMemo(nm); sortMemos(); }
+  persist();
+  emit();
+  return nm;
+}
+
+export async function deleteMemo(m) {
+  await backend().deleteEvent(m.calId, m.id);
+  store.memos = store.memos.filter((x) => x.key !== m.key);
+  store.events.delete(m.key);
+  persist();
+  emit();
+}
+
+export const memoByKey = (k) => store.memos.find((m) => m.key === k);

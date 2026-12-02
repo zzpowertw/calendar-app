@@ -30,10 +30,12 @@ function seed() {
     mk('demo-primary', '郊山健行', day(-3), day(-2), '10'),
     mk('demo-primary', '尾牙', at(16, 18), at(16, 21), '6'),
     mk('demo-primary', '週會', at(1, 9, 30), at(1, 10, 30), '9'),
-    mk('demo-primary', '牙醫回診', at(1, 10), at(1, 11), '4'),
+    mk('demo-primary', '牙醫回診', at(1, 10), at(1, 11), '4', { extendedProperties: { shared: { leafcalPin: '1', lc_demo1: JSON.stringify({ n: '小安', t: '記得帶健保卡喔！' }) } } }),
     mk('demo-primary', '和客戶吃飯', at(3, 12), at(3, 13, 30), null),
     mk('demo-family', '🎂', day(8), day(9), null, { transparency: 'transparent', extendedProperties: { shared: { leafcalSticker: '🎂' } } }),
     mk('demo-family', '❤️', day(0), day(1), null, { transparency: 'transparent', extendedProperties: { shared: { leafcalSticker: '❤️' } } }),
+    mk('demo-family', '週末採買', { date: '2000-01-01' }, { date: '2000-01-02' }, null, { transparency: 'transparent', description: '☐ 牛奶\n☑ 雞蛋\n☐ 衛生紙', extendedProperties: { shared: { leafcalMemo: '1' } } }),
+    mk('demo-primary', '想去的餐廳', { date: '2000-01-01' }, { date: '2000-01-02' }, null, { transparency: 'transparent', description: '朋友推薦的那間拉麵\n☐ 鼎泰豐信義店\n☐ 一蘭拉麵', extendedProperties: { shared: { leafcalMemo: '1' } } }),
   ];
 }
 
@@ -100,6 +102,10 @@ export async function listEvents(calId, params) {
   if (/#holiday@/.test(calId)) return { items: demoHolidays(), nextSyncToken: null };
   if (!events) seed();
   let items = events.filter((e) => e.calId === calId).flatMap(expand);
+  if (params.sharedExtendedProperty) {
+    const [k, v] = params.sharedExtendedProperty.split('=');
+    items = items.filter((e) => e.extendedProperties && e.extendedProperties.shared && e.extendedProperties.shared[k] === v);
+  }
   if (params.q) {
     const k = params.q.toLowerCase();
     items = items.filter((e) => [e.summary, e.location, e.description].some((v) => String(v || '').toLowerCase().includes(k)));
@@ -139,4 +145,11 @@ export async function getEvent(calId, id) {
   const e = (events || []).find((x) => x.calId === calId && x.id === id);
   if (!e) throw new Error('找不到這個行程');
   return clone(e);
+}
+
+export async function putEvent(calId, id, body) {
+  const i = events.findIndex((x) => x.calId === calId && x.id === id);
+  if (i < 0) return patchEvent(calId, id, body); // 重複行程的其中一次
+  events[i] = { ...clone(body), id, calId, status: 'confirmed', updated: new Date().toISOString() };
+  return clone(events[i]);
 }
