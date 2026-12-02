@@ -15,7 +15,7 @@ import {
 } from './dates.js';
 import { COLORS, COLOR_ORDER, colorLabel, setColorLabels, styleOf } from './categories.js';
 
-const APP_VERSION = '1.4.2';
+const APP_VERSION = '1.5.1';
 const CFG = window.APP_CONFIG || {};
 const SYNC_MS = Math.max(10000, Number(CFG.SYNC_INTERVAL_MS) || 30000);
 const MODE_KEY = 'leafcal.mode';
@@ -43,13 +43,20 @@ const ui = {
 // PR 預覽版（網址在 /preview/pr-N/ 底下）：顯示提示、不註冊 Service Worker
 const PREVIEW = (/\/preview\/pr-(\d+)\//.exec(location.pathname) || [])[1] || null;
 
+// ---------- 月曆精簡模式：格子只顯示點點（存在這台裝置，預設開啟） ----------
+const DOTS_KEY = 'leafcal.monthDots';
+function monthDotsPref() { try { return localStorage.getItem(DOTS_KEY) !== '0'; } catch { return true; } }
+// 電腦寬螢幕右邊本來就有清單，空間夠，所以點點模式只用在手機
+function monthDots() { return monthDotsPref() && !wide.matches; }
+function setMonthDots(on) { try { localStorage.setItem(DOTS_KEY, on ? '1' : '0'); } catch { /* 無痕模式 */ } }
+
 // ---------- 主題顏色（存在這台裝置） ----------
 const THEME_KEY = 'leafcal.theme';
 const THEMES = [
   { id: 'warm', name: '奶油珊瑚', dots: ['#FFF7EE', '#F6E6D6', '#C2533F'], bar: '#FFF7EE' },
   { id: 'purple', name: '莫蘭迪紫', dots: ['#F5F2F6', '#DED3E3', '#82708F'], bar: '#F5F2F6' },
   { id: 'blue', name: '莫蘭迪灰藍', dots: ['#F2F4F6', '#D2DCE4', '#647D8F'], bar: '#F2F4F6' },
-  { id: 'dark', name: '深色', dots: ['#1C1B20', '#34333B', '#B4624F'], bar: '#1C1B20' },
+  { id: 'dark', name: '深色', dots: ['#222B3A', '#E8829A', '#7DB8E0'], bar: '#222B3A' },
 ];
 function applyTheme(id) {
   const t = THEMES.find((x) => x.id === id) || THEMES[0];
@@ -122,6 +129,7 @@ function safeInsets() {
 function monthRowHeight(weeks) {
   const s = safeInsets();
   const isWide = wide.matches;
+  if (monthDots()) return 44;
   const reserve = isWide ? 250 : 380;
   const avail = window.innerHeight - s.t - s.b - reserve;
   const [min, max] = isWide ? [72, 118] : [56, 96];
@@ -282,7 +290,7 @@ function renderBanner() {
 
 function renderTabbar() {
   const tab = (id, icon, label, badge = false) =>
-    `<button class="tab" data-action="tab" data-tab="${id}" ${ui.tab === id ? 'aria-current="page"' : ''}>${icon}${label}${badge ? '<span class="badge" aria-label="有新動態"></span>' : ''}</button>`;
+    `<button class="tab" data-action="tab" data-tab="${id}" aria-label="${label}" title="${label}" ${ui.tab === id ? 'aria-current="page"' : ''}>${icon}<span class="tab-label">${label}</span>${badge ? '<span class="badge" aria-label="有新動態"></span>' : ''}</button>`;
   document.getElementById('tabbar').innerHTML =
     tab('calendar', I.cal, '行事曆') +
     tab('activity', I.bell, '動態', store.unseen > 0 && ui.tab !== 'activity') +
@@ -456,11 +464,12 @@ function monthHTML() {
   const barTop = wide.matches ? 34 : 29;
   const barGap = wide.matches ? 22 : 19;
   const maxLanes = Math.max(1, Math.floor((rowH - barTop - 2) / barGap));
+  const dots = monthDots();
   let html = `<div class="mv-head" aria-hidden="true">${weekOrder().map((i) => `<span class="${i === 0 ? 'sun' : i === 6 ? 'sat' : ''}">${WD[i]}</span>`).join('')}</div>`;
   for (let w = 0; w < weeks; w++) {
     const ws = addDays(gs, w * 7);
-    const { shown, hidden } = layoutBars(ws, 7, evs, maxLanes);
-    html += `<div class="mv-week" style="height:${rowH}px"><div class="mv-days">`;
+    const { shown, hidden } = dots ? { shown: [], hidden: [] } : layoutBars(ws, 7, evs, maxLanes);
+    html += `<div class="mv-week${dots ? ' is-dots' : ''}" style="height:${rowH}px"><div class="mv-days">`;
     for (let c = 0; c < 7; c++) {
       const d = addDays(ws, c);
       const other = d.getMonth() !== ms.getMonth();
@@ -473,6 +482,7 @@ function monthHTML() {
         <span class="mv-num ${dow === 0 || off ? 'sun' : dow === 6 ? 'sat' : ''}">${d.getDate()}</span>
         ${st.length ? `<span class="mv-sticker" aria-hidden="true">${esc(st.slice(0, 2).join(''))}</span>` : ''}
         ${hidden[c] ? `<span class="mv-more" aria-hidden="true">+${hidden[c]}</span>` : ''}
+        ${dots ? dotsHTML(d) : ''}
       </button>`;
     }
     html += '</div>';
@@ -485,6 +495,13 @@ function monthHTML() {
     html += '</div>';
   }
   return html;
+}
+
+// 精簡模式：每天最多 4 顆行程顏色點點，超過的不顯示（清單裡看得到）
+function dotsHTML(d) {
+  const evs = plainOn(d);
+  if (!evs.length) return '';
+  return `<span class="mv-dots" aria-hidden="true">${evs.slice(0, 4).map((e) => { const st = evStyle(e); return `<i style="--dot:${st.fg};--dot-dark:${st.bg}"></i>`; }).join('')}</span>`;
 }
 
 function dayListHTML(day) {
@@ -864,6 +881,7 @@ function settingsHTML() {
     </section>
     <section class="card section"><h2>顯示設定</h2>
       <label class="switch-row">一週從星期一開始<input type="checkbox" class="switch" data-action="week-start" ${getWeekStart() === 1 ? 'checked' : ''}></label>
+      <label class="switch-row">手機月曆只顯示點點（下方清單看更多）<input type="checkbox" class="switch" data-action="month-dots" ${monthDotsPref() ? 'checked' : ''}></label>
       <label class="switch-row">顯示台灣國定假日與節日<input type="checkbox" class="switch" data-action="toggle-holidays" ${holidaysEnabled() ? 'checked' : ''}></label>
       <p class="muted" style="font-size:13px">假日資料來自 Google 公開的「台灣節日」日曆，放假的日子日期會變紅色。</p>
     </section>
@@ -1627,6 +1645,7 @@ document.addEventListener('change', (e) => {
   if (t.dataset.action === 'toggle-cal') setCalendarVisible(t.dataset.cal, t.checked);
   if (t.dataset.action === 'week-start') { setWeekStart(t.checked ? 1 : 0); toast(t.checked ? '一週從星期一開始' : '一週從星期日開始'); }
   if (t.dataset.action === 'toggle-holidays') setHolidaysEnabled(t.checked);
+  if (t.dataset.action === 'month-dots') { setMonthDots(t.checked); toast(t.checked ? '月曆改成點點模式' : '月曆改回顯示行程名稱'); }
   if (t.dataset.action === 'memo-check') toggleMemoItem(t);
   if (t.dataset.action === 'set-default-cal') { setDefaultCalId(t.value); toast('之後新增會預設放在「' + ((calById(t.value) || {}).name || '') + '」'); }
 });
